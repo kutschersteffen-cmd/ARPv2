@@ -130,7 +130,7 @@ def test_ac38_house_issuer_holding_the_isin_gets_the_trigger(tmp_path, pg, monke
 
 
 def test_trigger_from_demo_votes_alone_is_demo(tmp_path, pg):  # AC-1
-    _load(tmp_path, pg)  # npx_load writes source npx_urth_demo
+    _load(tmp_path, pg)  # npx_load writes source npx_urth
     [t] = _vote_triggers(tmp_path, pg)
     assert t["demo"] is True
 

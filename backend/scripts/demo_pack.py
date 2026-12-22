@@ -134,7 +134,7 @@ def _rewrite(text: str, moves: list[tuple[str, str]]) -> str:
 def _extract(archive: Path, into: Path) -> Path:
     with tarfile.open(archive) as tar:
         tar.extractall(into, filter="data")  # "data" refuses absolute paths and links leaving the folder
-    return into / "demo-pack"
+    return next(p.parent for p in into.glob("*/manifest.json"))  # the package's one top folder, whatever its name
 
 
 def _launch_home() -> Path:

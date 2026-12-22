@@ -1,5 +1,5 @@
 """Load the committed N-PX vote CSVs (data/voting/npx_urth/) into vote_meetings, vote_items and vote_decisions
-with source `npx_urth_demo` (spec "Demo data" step 4). Writes the tables directly, not through intake_votes:
+with source `npx_urth` (spec "Demo data" step 4). Writes the tables directly, not through intake_votes:
 N-PX rows keep the filed vote text and items without a decision. The CSV's `management_recommendation` says whether
 the vote went for or against management's recommendation (Form N-PX, item 1(l)), not what management recommended;
 `recommendation` turns it into that, and `against_management` then follows the vote-intake rule. The CSV's
@@ -27,7 +27,7 @@ from arp.db.session import transaction
 from arp.schemas.common import new_id
 from arp.schemas.vote_ledger import VoteValue, against_management
 
-SOURCE = "npx_urth_demo"
+SOURCE = "npx_urth"
 _VOTE = {
     "FOR": VoteValue.FOR, "AGAINST": VoteValue.AGAINST, "ABSTAIN": VoteValue.ABSTAIN, "WITHHOLD": VoteValue.WITHHOLD,
     "DO NOT VOTE": VoteValue.DO_NOT_VOTE, "ONE YEAR": VoteValue.ONE_YEAR, "1 YEAR": VoteValue.ONE_YEAR,

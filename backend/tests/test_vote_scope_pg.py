@@ -140,9 +140,9 @@ def test_governance_covers_every_governance_category(client, pg):
 
 def test_house_votes_win_over_the_public_fund_filing(client, pg):
     with transaction(pg) as s:
-        filing = _meeting(s, "Alpha Corp", source="npx_urth_demo")
+        filing = _meeting(s, "Alpha Corp", source="npx_urth")
         _item(s, filing)
-        only_filing = _meeting(s, "Beta Corp", source="npx_urth_demo")
+        only_filing = _meeting(s, "Beta Corp", source="npx_urth")
         _item(s, only_filing)
         house = _meeting(s, "Alpha Corp", source="vds")
         _item(s, house, votes=(("withhold", True),))

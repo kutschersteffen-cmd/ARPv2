@@ -35,7 +35,7 @@ def test_rationale_required(pg):
         {"sheet": "votes", "row": 1, "field": "rationale", "reason": "rationale required when voting against management"}
     ]
     assert _count(pg, VoteMeetingModel) == 0
-    assert intake_votes([_row(vote="against")], pg, "npx_urth_demo").rejected == []
+    assert intake_votes([_row(vote="against")], pg, "npx_urth").rejected == []
 
 
 def test_three_items_counts_and_rerun(pg):

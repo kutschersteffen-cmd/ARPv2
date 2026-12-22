@@ -50,7 +50,7 @@ test("fmt turns codes into words (B9)", () => {
 
 test("isDemoIssue looks at the issue and every objective (B10)", () => {
   assert.equal(isDemoIssue({ data_source: null, objectives: [{ source: null }, { source: "mock_voice_seed" }] as never }), true);
-  assert.equal(isDemoIssue({ data_source: "npx_urth_demo", objectives: [] }), true);
+  assert.equal(isDemoIssue({ data_source: "npx_urth", objectives: [] }), true);
   assert.equal(isDemoIssue({ data_source: null, objectives: [{ source: null }] as never }), false);
 });
 

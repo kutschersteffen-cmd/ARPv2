@@ -23,7 +23,7 @@ export function engagementLine(counts: EngagementCounts | null | "error"): strin
   return `Engagement · ${n("open")} open · ${n("stalled")} stalled · ${n("escalated")} escalated`;
 }
 
-const DEMO_SOURCES = ["mock_voice_seed", "npx_urth_demo"];
+const DEMO_SOURCES = ["mock_voice_seed", "npx_urth"];
 
 /** An objective is demo data when it, or the issue it sits under, came from a demo seed (`Demo data` label). */
 export function isDemo(issue: Pick<EngagementIssue, "data_source">, objective: { source?: string | null }): boolean {

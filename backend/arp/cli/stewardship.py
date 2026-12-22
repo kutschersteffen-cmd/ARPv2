@@ -57,7 +57,7 @@ def seed_demo_cmd(
 
 @stewardship_app.command("load-npx")
 def load_npx_cmd(directory: Path = typer.Argument(..., help="Folder with the N-PX CSVs, e.g. data/voting/npx_urth/.")) -> None:
-    """Load N-PX vote CSVs into the vote ledger (source npx_urth_demo); safe to re-run, never fetches."""
+    """Load N-PX vote CSVs into the vote ledger (source npx_urth); safe to re-run, never fetches."""
     from arp.stewardship.npx_load import load_npx
 
     try:

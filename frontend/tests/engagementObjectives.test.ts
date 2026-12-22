@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { isDemo } from "../src/lib/engagement.ts";
 
 test("demo when the issue or the objective is demo-sourced", () => {
-  for (const s of ["mock_voice_seed", "npx_urth_demo"]) {
+  for (const s of ["mock_voice_seed", "npx_urth"]) {
     assert.equal(isDemo({ data_source: s }, { source: "app" }), true);
     assert.equal(isDemo({ data_source: "app" }, { source: s }), true);
   }
