@@ -37,7 +37,7 @@ function mockApi(loaded = true) {
     const named = f.company ? 4 : 6;
     const rows: Record<string, ReturnType<typeof row>[]> = {
       year: [row("2024", 1, 1), row("2025", 5, 2)],
-      source: [row("npx_urth_demo", 4, 1), row("vds", 6, 3)],
+      source: [row("npx_urth", 4, 1), row("vds", 6, 3)],
       category: [row("DIRECTOR ELECTIONS", 2, 1), row("ENVIRONMENT OR CLIMATE", 1, 1)],
       region: [row("Europe (ex-UK)", 4, 3), row("North America", 2, 0)],
       sector: [row("Unknown", 6, 3)],

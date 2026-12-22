@@ -132,14 +132,14 @@ def test_removed_proposal_is_reported_stale_and_kept(pg, tmp_path):  # AC-8
 
 def test_other_sources_are_untouched(pg, tmp_path):  # AC-9
     with transaction(pg) as s:
-        s.add(VoteMeetingModel(meeting_id="m1", source="npx_urth_demo", external_id="x"))
+        s.add(VoteMeetingModel(meeting_id="m1", source="npx_urth", external_id="x"))
         s.flush()
-        s.add(VoteItemModel(item_id="i1", source="npx_urth_demo", external_id="x", meeting_id="m1"))
+        s.add(VoteItemModel(item_id="i1", source="npx_urth", external_id="x", meeting_id="m1"))
         s.flush()
-        s.add(VoteDecisionModel(decision_id="d1", source="npx_urth_demo", external_id="x", item_id="i1", vote="for"))
+        s.add(VoteDecisionModel(decision_id="d1", source="npx_urth", external_id="x", item_id="i1", vote="for"))
     _fixture(tmp_path)
     _load(pg, tmp_path)
-    assert _counts(pg, "npx_urth_demo") == (1, 1, 1)
+    assert _counts(pg, "npx_urth") == (1, 1, 1)
 
 
 def test_purge_legacy_is_gone(tmp_path):  # AC-10

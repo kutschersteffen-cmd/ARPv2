@@ -187,7 +187,7 @@ def test_votes_of_a_company(client, pg):
 
     rows = [vote(1, "2025-05-01", "1"), vote(2, "2026-05-01", "10"), vote(3, "2026-05-01", "2")]
     assert intake_votes(rows, pg, "api").rejected == []
-    assert intake_votes([vote(4, "2024-05-01", "1")], pg, "npx_urth_demo").rejected == []
+    assert intake_votes([vote(4, "2024-05-01", "1")], pg, "npx_urth").rejected == []
     body = client.get("/api/stewardship/votes", params={"company_id": "SYN04"}).json()
     assert body["total"] == 4
     assert [(v["meeting_date"], v["item_number"], v["demo"]) for v in body["votes"]] == [
@@ -195,7 +195,7 @@ def test_votes_of_a_company(client, pg):
     ]  # fmt: skip
     assert client.get("/api/stewardship/votes", params={"company_id": "SYN05"}).json() == {"votes": [], "total": 0}
     # two meetings on one date (one per source): each meeting's items stay together, not 1, 2, 3, 10 interleaved
-    assert intake_votes([vote(5, "2026-05-01", "1"), vote(6, "2026-05-01", "3")], pg, "npx_urth_demo").rejected == []
+    assert intake_votes([vote(5, "2026-05-01", "1"), vote(6, "2026-05-01", "3")], pg, "npx_urth").rejected == []
     same_day = [(v["item_number"], v["demo"]) for v in client.get("/api/stewardship/votes", params={"company_id": "SYN04"}).json()["votes"][:4]]
     assert same_day in ([("2", False), ("10", False), ("1", True), ("3", True)], [("1", True), ("3", True), ("2", False), ("10", False)])
 

@@ -26,7 +26,7 @@ def run(pg, monkeypatch):
 
 def _counts(dsn):
     with transaction(dsn) as s:
-        return [s.scalar(select(func.count()).select_from(t).where(t.source == "npx_urth_demo")) for t in TABLES]
+        return [s.scalar(select(func.count()).select_from(t).where(t.source == "npx_urth")) for t in TABLES]
 
 
 def _all(dsn, model):
@@ -166,7 +166,7 @@ def _csv(directory, name, records):
 
 def _flags(dsn):
     with transaction(dsn) as s:
-        rows = s.execute(select(VoteDecisionModel.external_id, VoteDecisionModel.against_management).where(VoteDecisionModel.source == "npx_urth_demo"))
+        rows = s.execute(select(VoteDecisionModel.external_id, VoteDecisionModel.against_management).where(VoteDecisionModel.source == "npx_urth"))
         return [f for _, f in sorted(rows, key=lambda r: (r[0].split(":")[0], int(r[0].split(":")[1])))]
 
 
@@ -202,7 +202,7 @@ def test_rerun_refreshes_stored_flag_of_npx_rows_only_vote_abstain_ac4_ac5_ac6_a
 def test_committed_csvs_against_management_vote_abstain_ac7_ac8(run, pg):
     assert run(COMMITTED).exit_code == 0
     with transaction(pg) as s:
-        npx = select(func.count()).select_from(VoteDecisionModel).where(VoteDecisionModel.source == "npx_urth_demo")
+        npx = select(func.count()).select_from(VoteDecisionModel).where(VoteDecisionModel.source == "npx_urth")
         assert s.scalar(npx.where(VoteDecisionModel.against_management.is_(True))) == 2011
         assert s.scalar(npx.where(VoteDecisionModel.vote == "abstain", VoteDecisionModel.against_management.is_not(None))) == 0
 

@@ -328,7 +328,7 @@ def _normalise_vote_fields(row: dict, source: str, reject) -> None:
     row["against_management"] = None
     if row["vote"] in {e.value for e in VoteValue}:
         row["against_management"] = against_management(VoteValue(row["vote"]), row["management_recommendation"])
-        if row["against_management"] and not row["rationale"] and source != "npx_urth_demo":
+        if row["against_management"] and not row["rationale"] and source != "npx_urth":
             reject("rationale", "rationale required when voting against management")
 
 
