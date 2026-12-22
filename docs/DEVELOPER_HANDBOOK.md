@@ -1,10 +1,10 @@
-# ARPv2 Developer Handbook
+# ARP Developer Handbook
 
 Dec 21, 2026
 
 ## What this is about
 
-ARPv2 is our research platform: research at scale, every number traceable. It turns company disclosures into cited, comparable data and then into decisions, in two steps: find and extract, then analyse and decide. From January 2027 it runs company-wide in four project workspaces (Proxy USA, ESG data, Green Bonds, Themes) on one shared document foundation. This handbook sums up what has been decided, built and left open, so you can start without a briefing call.
+ARP is our research platform: research at scale, every number traceable. It turns company disclosures into cited, comparable data and then into decisions, in two steps: find and extract, then analyse and decide. From January 2027 it runs company-wide in four project workspaces (Proxy USA, ESG data, Green Bonds, Themes) on one shared document foundation. This handbook sums up what has been decided, built and left open, so you can start without a briefing call.
 
 **The four goals**
 
@@ -29,7 +29,7 @@ ARPv2 is our research platform: research at scale, every number traceable. It tu
 
 ## Where we are today
 
-ARPv2 runs stably today (as of 21 Dec 2026): a full check opened 396 page views without a crash, and 11 of 18 user journeys passed. The hardening sprint from the 20 Dec audit is running. The four project workspaces exist so far only as specs and prototypes, not yet in the product.
+ARP runs stably today (as of 21 Dec 2026): a full check opened 396 page views without a crash, and 11 of 18 user journeys passed. The hardening sprint from the 20 Dec audit is running. The four project workspaces exist so far only as specs and prototypes, not yet in the product.
 
 | Area | Built today | Still open |
 | --- | --- | --- |
