@@ -21,6 +21,7 @@ from arp.db.agent_models import AgentTurnModel as Turn
 from arp.db.companies import company_for
 from arp.db.engine import get_engine
 from arp.db.session import transaction
+from arp.db.strata_dataset import shown_ids
 from arp.job_runtime.jobs import ORPHAN_AFTER_MINUTES, no_job_names
 from arp.platform.agent.catalog import Capability, catalog
 from arp.platform.semantic.metrics import InvalidAggregationError
@@ -48,6 +49,7 @@ You route one question about an investment research tool's data to one route. Yo
 
 read: one capability below answers the question; prefer it whenever one does. Set capability and args (leave out
 company_ids and taxonomy_id when the context holds them).
+Which companies of one theme are held, and what they are worth: read the theme first, then the holdings, not code.
 In args, a company, portfolio, theme or metric may be given by its name; ARP resolves names to ids.
 code: new analysis that no capability answers; Python code is written and run for it.
 documents: what a company's reports or filings say (needs a company in the context).
@@ -127,9 +129,9 @@ are shown; you never answer from memory.
 Routes: read, answer
 
 read: one more capability below; set capability and args (leave out company_ids and taxonomy_id when the context holds
-them). In args, a company, portfolio, theme or metric may be given by its name. Without then_continue the turn ends
-after this read and no text is written. Set then_continue when another read follows, and whenever the question asks for
-words: a summary, comparison, overview, explanation, Zusammenfassung, Vergleich or a number of sentences.
+them). In args, a company, portfolio, theme or metric may be given by its name. Set then_continue when another read
+follows, and whenever the question asks for words: a summary, comparison, overview, explanation, Zusammenfassung,
+Vergleich or a number of sentences.
 answer: text is the written answer, only from the reads shown; copy every number exactly as it appears there, never
 compute a new one. It ends the turn. Choose it as soon as the reads hold what the question needs.
 Leave standalone_question and reason as empty strings: only the first step's are kept.
@@ -234,7 +236,7 @@ def run_read(routing: TurnRouting, context: dict, trust_floor: str, who: Princip
     try:
         args = resolve_read_args(cap.id, args, who)
     except ReadArgError as exc:
-        return failed(str(exc))
+        return failed(shown_ids(str(exc)))
     try:
         req = cap.input_model.model_validate(args)
     except ValidationError as exc:
@@ -243,9 +245,9 @@ def run_read(routing: TurnRouting, context: dict, trust_floor: str, who: Princip
     try:
         return {"status": "done", "result": cap.handler(req, who)}
     except (UnknownMetricError, InvalidAggregationError) as exc:
-        return wrong_call(str(exc) + similar_metrics_suffix(str(exc)))
+        return wrong_call(shown_ids(str(exc)) + similar_metrics_suffix(str(exc)))
     except READ_ERRORS as exc:
-        return failed(str(exc) + similar_metrics_suffix(str(exc)))
+        return failed(shown_ids(str(exc)) + similar_metrics_suffix(str(exc)))
 
 
 class TurnStore:
