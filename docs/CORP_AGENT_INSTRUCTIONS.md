@@ -210,7 +210,7 @@ scripts/launch_jupyter.sh up && scripts/launch_jupyter.sh check
 ```
 
 Only this database is dropped; never delete `~/.arp` itself. Files from a rehearsal (new run folders, uploaded
-documents) stay on disk; the database decides what the app shows. The RFP files are not part of this package; they are loaded by the
+documents) stay on disk; the database decides what the app shows. The RFP files in `arp-demo-pack/rfp-am/` are loaded by the
 presenter through the app after each import, not by you.
 
 ## 6. Start and verify
