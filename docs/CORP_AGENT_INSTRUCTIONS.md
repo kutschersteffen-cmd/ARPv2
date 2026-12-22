@@ -25,7 +25,7 @@ Each must hold before you start. If one does not, stop and report which one.
 
 1. The repository is checked out at the release tag (or commit) you were given, and `git status --porcelain`
    prints nothing. Only `git clone` reaches GitHub from the workspace: `git clone --depth 1 --branch <tag or branch you were given>`
-   this repository and, for the demo, `git clone --depth 1 https://github.com/kutschersteffen-cmd/arp-demo-data.git`
+   this repository and, for the demo, `git clone --depth 1 https://github.com/kutschersteffen-cmd/arp-demo-pack.git`
    into the same parent folder.
 2. A Python environment exists and is active (a venv, `python -m venv ~/arp-venv && source ~/arp-venv/bin/activate`;
    conda is not needed), with Node 22 and Postgres 16 with pgvector on `PATH`. pip and npm already point at the package
@@ -47,7 +47,7 @@ Each must hold before you start. If one does not, stop and report which one.
    token itself never goes to the screen).
 
 Optional, when the demo package is part of the delivery: the Pyodide tarball `pyodide-0.29.3.tar.bz2` as a local file.
-The demo package already carries a lean copy of it; once `demo_pack.py import` has run, `up` finds it in `~/.arp/pyodide/`
+The demo package already carries a lean copy of it; once `data_pack.py import` has run, `up` finds it in `~/.arp/pyodide/`
 and `ARP_PYODIDE_SOURCE` stays unset.
 
 ## 2. Gate: a direct Gemini call through the gateway works
@@ -167,25 +167,25 @@ the one thing you may correct), run again; if it still fails, stop and report.
 ## 5a. Demo package (only when the demo is part of the delivery)
 
 The import needs an **empty** database and must run **before the first `up`**: starting the API creates tables, and the
-import then refuses the database. Follow `arp-demo-data/README.md`; in short:
+import then refuses the database. Follow `arp-demo-pack/README.md`; in short:
 
 ```bash
 # First put the ARP_POSTGRES_DSN line from step 4 into backend/.env: the import reads it.
-cd <repo>/.. && python arp-demo-data/reassemble.py    # ok .../arpv2-demo-pack.tar.gz (253 MB, 3 parts, sha256 checked)
+cd <repo>/.. && python arp-demo-pack/reassemble.py    # ok .../arp-data-pack.tar.gz (375 MB, 5 parts, sha256 checked)
 export ARP_LAUNCH_HOME=${ARP_LAUNCH_HOME:-$HOME/.arp}; PGDATA=$ARP_LAUNCH_HOME/pgdata
 initdb -D "$PGDATA" -U arp -A trust -E UTF8
 printf "listen_addresses = ''\nunix_socket_directories = '%s'\n" "$PGDATA" >> "$PGDATA/postgresql.conf"
 pg_ctl -D "$PGDATA" -w -l "$ARP_LAUNCH_HOME/postgres.log" start
 createdb -h "$PGDATA" -U arp arp && psql -h "$PGDATA" -U arp arp -c 'create extension vector'
-cd <repo>/backend && python scripts/demo_pack.py import ../../arp-demo-data/arpv2-demo-pack.tar.gz
-python -m arp db companies import-strata --dataset ../../arp-demo-data/company-data/strata-msci-world.json
+cd <repo>/backend && python scripts/data_pack.py import ../../arp-demo-pack/arp-data-pack.tar.gz
+python -m arp db companies import-strata --dataset ../../arp-demo-pack/company-data/msci-world-companies.json
 ```
 
 Every import line must start with `ok`
 (about 50 s; the first import after a chunker change takes several minutes more, about 9 in a 4-core cloud container, while
 the line `ok document index` brings the document index up to the new chunker and embeds the few chunks that need it); it also puts the lean Pyodide into `~/.arp/pyodide/`, so `ARP_PYODIDE_SOURCE` stays unset. A `FAIL` line:
 stop and report. The last command (about 90 s) fills the company ledger with the 1,200 MSCI World companies and ends with
-`1200 companies (...)`; run it once per import, a second run changes nothing.
+`1199 companies (...)`; run it once per import, a second run changes nothing.
 
 **Already imported before a new chunker** (the import printed no `ok document index` line): after pulling, run once from `backend/` `python -m arp documents index --stale`. It re-indexes only the documents
 the package had indexed, reuses the stored vectors where the text did not change, prints `vectors: <r> reused, <e> embedded`
@@ -204,13 +204,13 @@ export ARP_LAUNCH_HOME=${ARP_LAUNCH_HOME:-$HOME/.arp}; PGDATA=$ARP_LAUNCH_HOME/p
 pg_ctl -D "$PGDATA" -w -l "$ARP_LAUNCH_HOME/postgres.log" start
 dropdb -h "$PGDATA" -U arp arp
 createdb -h "$PGDATA" -U arp arp && psql -h "$PGDATA" -U arp arp -c 'create extension vector'
-(cd backend && python scripts/demo_pack.py import ../../arp-demo-data/arpv2-demo-pack.tar.gz \
-  && python -m arp db companies import-strata --dataset ../../arp-demo-data/company-data/strata-msci-world.json)
+(cd backend && python scripts/data_pack.py import ../../arp-demo-pack/arp-data-pack.tar.gz \
+  && python -m arp db companies import-strata --dataset ../../arp-demo-pack/company-data/msci-world-companies.json)
 scripts/launch_jupyter.sh up && scripts/launch_jupyter.sh check
 ```
 
 Only this database is dropped; never delete `~/.arp` itself. Files from a rehearsal (new run folders, uploaded
-documents) stay on disk; the database decides what the app shows. The RFP files in `arp-demo-data/rfp-am/` are loaded by the
+documents) stay on disk; the database decides what the app shows. The RFP files are not part of this package; they are loaded by the
 presenter through the app after each import, not by you.
 
 ## 6. Start and verify
