@@ -1,0 +1,52 @@
+import type { RunManifest } from "../types.ts";
+import { REVIEWABLE_RUN_TYPES, runTypeLabel } from "./runs.ts";
+
+export type PaletteItem = { label: string; hint?: string; href: string };
+
+/** A run in the palette opens where its decisions are made, else on its own row in Run History. */
+export const runItem = (r: RunManifest): PaletteItem => ({
+  label: `${runTypeLabel(r.run_type)} ${r.run_id}`,
+  hint: "Run",
+  href: REVIEWABLE_RUN_TYPES.has(r.run_type)
+    ? `#/review/${r.run_type}/${r.run_id}`
+    : `#/history/${encodeURIComponent(r.run_id)}`,
+});
+
+// Old screen name and where it goes now.
+const OLD_NAMES: { name: string; to: string }[] = [
+  { name: "Needs you", to: "#/inbox" },
+  { name: "Company ledger", to: "#/companies" },
+  { name: "Portfolio analytics", to: "#/portfolios" },
+  { name: "Monitor", to: "#/argus" },
+  { name: "Run History", to: "#/argus/runs" },
+  { name: "Inspector", to: "#/argus/inspector" },
+  { name: "Walkthrough", to: "#/argus/inspector" },
+  { name: "Theme Radar", to: "#/emergingThemes" },
+  { name: "Define theme", to: "#/rdLab/new" },
+  { name: "Theme Builder", to: "#/rdLab/match" },
+  { name: "Review Queue", to: "#/stewardship/review" },
+  { name: "Presentations & Reports", to: "#/agent?mode=presentation" },
+  { name: "RFP Answers", to: "#/agent?mode=rfp" },
+  { name: "Agent", to: "#/agent" },
+  { name: "Background Agents", to: "#/backgroundAgents" },
+];
+
+// The actions that open the palette's list.
+const ACTIONS: { name: string; to: string }[] = [
+  { name: "Start extraction", to: "#/argus/new" },
+  { name: "New theme", to: "#/rdLab/new" },
+  { name: "Match companies", to: "#/rdLab/match" },
+  { name: "New note", to: "#/agent" },
+];
+
+/** The palette's list: the actions, then the old screen names (each going where its job is done now), then `pages` that no old name
+ * replaces, then `runs`. An empty or unmatched query lists them in that order. */
+export function paletteItems(pages: PaletteItem[], runs: PaletteItem[]): PaletteItem[] {
+  const names = new Set(OLD_NAMES.map((o) => o.name.toLowerCase()));
+  return [
+    ...ACTIONS.map((a) => ({ label: a.name, href: a.to })),
+    ...OLD_NAMES.map((o) => ({ label: o.name, href: o.to })),
+    ...pages.filter((p) => !names.has(p.label.toLowerCase())),
+    ...runs,
+  ];
+}

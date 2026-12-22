@@ -1,0 +1,1144 @@
+/* Argus View — Reference Prototype B (arpv2_workbench_v2.html): 3-Panel Hairline Workbench.
+ * Scoped cleanly under `.ag-pd` so global `:root` tokens and `nightDeskTokens.test.ts` remain untouched. */
+
+.ag-pd {
+  --pad-x: 22px;
+  --pad-y: 16px;
+
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--arp-ground);
+  color: var(--arp-ink);
+  font: 400 13px/1.45 var(--font-sans);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Flush full-bleed inside App.tsx <main class="app-main"> */
+.app-main:has(> .ag-pd) {
+  padding: 0;
+  max-width: none;
+  overflow: hidden;
+}
+
+.ag-pd * {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--arp-ghostEdge) transparent;
+}
+
+.ag-pd ::-webkit-scrollbar { width: 6px; height: 6px; }
+.ag-pd ::-webkit-scrollbar-track { background: transparent; }
+.ag-pd ::-webkit-scrollbar-thumb { background: var(--arp-ghostEdge); border-radius: var(--r-sm); }
+
+.ag-pd .mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-pd .dim {
+  color: var(--arp-ink3);
+}
+
+/* ---- Zone 1: Left Process Pane (the shell's left column: --list-w wide, .wb-list compatible) ---- */
+.ag-pd-left.wb-list {
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--arp-ink);
+  font: 400 12.5px/1.45 var(--font-sans);
+}
+.ag-pd-left *,
+.ag-pd-left *::before,
+.ag-pd-left *::after {
+  box-sizing: border-box;
+}
+.ag-pd-left .mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.ag-pd-left .dim {
+  color: var(--arp-ink3);
+}
+
+.ag-pd-pane-head {
+  flex: none;
+  height: 42px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--arp-line);
+  background: var(--arp-rail);
+}
+
+.ag-pd-left.wb-list .ag-pd-pane-head h2 {
+  margin: 0;
+  padding: 0;
+  font: 600 12px/1 var(--font-mono);
+  letter-spacing: 0.05em;
+  color: var(--arp-ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ag-pd-live {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--arp-ink3);
+}
+
+.ag-pd-live.on {
+  color: var(--arp-run);
+}
+
+.ag-pd-study-box {
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--arp-line);
+  background: var(--arp-rail);
+}
+
+.ag-pd-study-lbl {
+  display: block;
+  margin: 0 0 4px;
+  font: 500 10px/1.2 var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--arp-ink3);
+}
+
+.ag-pd-select {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--arp-ghostEdge);
+  border-radius: var(--r-sm);
+  background: var(--arp-ground);
+  color: var(--arp-ink);
+  font: 500 12px/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.ag-pd-select:focus-visible {
+  outline: 2px solid var(--arp-run);
+  outline-offset: 1px;
+}
+
+.ag-pd-nav-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.ag-pd-proc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ag-scr-row-wrap {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--arp-line);
+}
+
+.ag-scr-row-wrap:hover {
+  background: var(--arp-hover);
+}
+
+.ag-scr-row-wrap.on {
+  background: var(--arp-sel);
+}
+
+.ag-proc-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--arp-ink);
+  cursor: pointer;
+}
+
+.ag-pd-left.wb-list a.ag-step-title {
+  display: block;
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  font-weight: 500;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--arp-ink);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ag-pd-left.wb-list a.ag-step-title:hover,
+.ag-pd-left.wb-list a.ag-step-title[aria-current="page"] {
+  background: transparent;
+  color: var(--arp-ink);
+}
+
+.ag-step-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex: none;
+  background: var(--arp-ink3);
+}
+
+.ag-step-dot.done { background: var(--arp-green); }
+.ag-step-dot.run, .ag-step-dot.active { background: var(--arp-run); }
+.ag-step-dot.warn { background: var(--arp-amber); }
+.ag-step-dot.fail { background: var(--arp-red); }
+.ag-step-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ag-step-title {
+  font-weight: 500;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--arp-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ag-step-meta {
+  font: 400 11px/1.3 var(--font-mono);
+  color: var(--arp-ink3);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* the selected row's fill is a dark blue in Marine: --arp-ink3 is 4.0:1 there */
+:root:not([data-theme="light"]) .ag-scr-row-wrap.on .ag-step-meta { color: var(--arp-ink2); }
+
+.ag-scr-chev {
+  flex: none;
+  width: 28px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--arp-ink3);
+  font: 400 11px var(--font-mono);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.ag-scr-chev:hover {
+  background: var(--arp-hover);
+  color: var(--arp-ink);
+}
+
+/* Vertical-line Extraction Step Tree (1:1 arpv2_workbench_v2.html .ext-tree) */
+.ag-ext-tree {
+  position: relative;
+  padding: 4px 0 6px 26px;
+  border-bottom: 1px solid var(--arp-line);
+  background: color-mix(in srgb, var(--arp-ground) 45%, var(--arp-rail));
+}
+
+.ag-ext-tree .dot-stepper {
+  gap: 6px;
+  padding-right: 10px;
+}
+
+.ag-pd-left button.ag-ext-step {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 12px 6px 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--arp-ink2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ag-pd-left button.ag-ext-step::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: 18px;
+  bottom: -10px;
+  width: 1.5px;
+  background: var(--arp-line);
+}
+
+.ag-pd-left button.ag-ext-step:last-child::before {
+  display: none;
+}
+
+.ag-pd-left button.ag-ext-step:hover .ag-step-title {
+  color: var(--arp-run);
+}
+
+.ag-ext-node {
+  position: relative;
+  z-index: 1;
+  margin-left: -18px;
+  margin-top: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid var(--arp-ghostEdge);
+  background: var(--arp-rail);
+  color: var(--arp-ink2);
+  display: grid;
+  place-items: center;
+  font: 700 8.5px/1 var(--font-mono);
+  flex: none;
+}
+
+/* Collapsible Glasbox / Review Sub-Trees */
+.ag-sub-tree {
+  padding: 4px 0 6px 26px;
+  border-bottom: 1px solid var(--arp-line);
+  background: color-mix(in srgb, var(--arp-ground) 45%, var(--arp-rail));
+}
+
+.ag-pd-left button.ag-sub-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 12px 4px 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--arp-ink2);
+  font: 400 12px/1.3 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ag-pd-left button.ag-sub-item .ag-step-dot {
+  margin-top: 0;
+}
+
+.ag-pd-left button.ag-sub-item:hover {
+  color: var(--arp-ink);
+}
+
+/* Recent runs / In setup compact lists */
+.ag-pd-nav-sec {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--arp-line);
+}
+
+.ag-pd-nav-lbl {
+  margin: 0 0 6px;
+  font: 500 10px/1.2 var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--arp-ink3);
+}
+
+.ag-pd-mini-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+
+.ag-pd-left.wb-list a.ag-mini-link {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: var(--r-sm);
+  color: var(--arp-ink2);
+  font-size: 11.5px;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ag-pd-left.wb-list a.ag-mini-link .ag-step-dot {
+  margin-top: 0;
+}
+
+.ag-pd-left.wb-list a.ag-mini-link:hover {
+  background: var(--arp-hover);
+  color: var(--arp-ink);
+}
+
+.ag-pd-left.wb-list a.ag-mini-link.on {
+  background: var(--arp-sel);
+  color: var(--arp-ink);
+}
+
+/* A project's open-review count in the list pane: amber, pushed right (spec argus-projects). */
+.ag-pd-left.wb-list a.ag-mini-link .ag-mini-count {
+  margin-left: auto;
+  color: var(--arp-amber);
+  font-size: 11px;
+}
+
+/* Pinned DONE WHEN Guidance Footer (1:1 arpv2_workbench_v2.html) */
+
+
+/* ---- Zone 2: Center Main Canvas (1fr, crisp Prototype B hairline density) ---- */
+.ag-pd-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 22px 48px;
+  background: var(--arp-ground);
+}
+
+/* Flush 42px single-row header aligning with Left & Right pane heads, while allowing multi-line headers (Research Desk, Docs, Settings) to grow without clipping */
+.ag-pd-main .scr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 42px;
+  height: auto;
+  margin: -16px -22px 16px;
+  padding: 6px 22px;
+  border-bottom: 1px solid var(--arp-line);
+  background: var(--arp-ground);
+}
+
+.ag-pd-main .scr-head h1,
+.ag-pd-main .scr-head .scr-crumb {
+  margin: 0;
+  font: 600 14.5px/1.25 var(--font-sans);
+  letter-spacing: -0.015em;
+  color: var(--arp-ink);
+}
+
+.ag-pd-main .scr-head .scr-sep {
+  color: var(--arp-ink3);
+  margin: 0 4px;
+}
+
+.ag-pd-main .scr-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* Tight Engineered Controls (4px radius, hairline edges, 1:1 arpv2_workbench_v2.html) */
+.ag-pd-main :is(a.button-link, button.primary-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  margin: 0;
+  border: 1px solid var(--arp-btn);
+  border-radius: var(--r-sm);
+  background: var(--arp-btn);
+  color: var(--arp-onBtn);
+  font: 500 12px/1 var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ag-pd-main :is(a.button-link, button.primary-button):hover {
+  opacity: 0.92;
+}
+
+.ag-pd-main :is(a.btn-ghost, button.btn-ghost) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  margin: 0;
+  border: 1px solid var(--arp-ghostEdge);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--arp-ink);
+  font: 500 12px/1 var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ag-pd-main :is(a.btn-ghost, button.btn-ghost):hover {
+  background: var(--arp-hover);
+}
+
+.ag-pd-main :is(button, a.button-link, a.btn-ghost, input, select) {
+  border-radius: var(--r-sm);
+}
+
+/* Review 42px header alignment */
+.ag-pd-main .rv-head {
+  min-height: 42px;
+  height: auto;
+  padding: 6px 22px;
+  border-bottom: 1px solid var(--arp-line);
+  background: var(--arp-ground);
+}
+
+.ag-pd-intro {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+
+.ag-pd-intro h2 {
+  margin: 0 0 2px;
+  font: 600 13.5px/1.3 var(--font-sans);
+  color: var(--arp-ink);
+}
+
+.ag-pd-intro p {
+  margin: 0;
+  font: 400 12px/1.4 var(--font-sans);
+  color: var(--arp-ink3);
+}
+
+/* Segmented status filter bar (1:1 arpv2_workbench_v2.html .seg) */
+.ag-pd-main .wb-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  margin: 0 0 14px;
+  border: 1px solid var(--arp-line);
+  border-radius: var(--r-sm);
+  background: var(--arp-rail);
+  width: fit-content;
+}
+
+.ag-pd-main .wb-chips button.wb-chip-button {
+  height: 22px;
+  min-height: 22px;
+  margin: 0;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--arp-ink2);
+  font: 500 11.5px/1 var(--font-sans);
+}
+
+.ag-pd-main .wb-chips button.wb-chip-button:hover {
+  background: var(--arp-hover);
+  color: var(--arp-ink);
+}
+
+.ag-pd-main .wb-chips button.wb-chip-button[aria-pressed="true"] {
+  background: var(--arp-sel);
+  color: var(--arp-ink);
+}
+
+/* Framed hairline alert box */
+.ag-pd-main .error-text,
+.ag-pd-main .rv-error {
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--arp-line);
+  border-radius: var(--r-sm);
+  background: var(--arp-rail);
+  color: var(--arp-ink2);
+  font: 450 12px/1.45 var(--font-sans);
+}
+
+/* Hairline Tables (1:1 arpv2_workbench_v2.html table.ht) */
+.ag-pd-main :is(table.plain-table, table.data-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.ag-pd-main :is(table.plain-table, table.data-table) th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 7px 12px;
+  border-top: 1px solid var(--arp-line);
+  border-bottom: 1px solid var(--arp-line);
+  background: var(--arp-ground);
+  color: var(--arp-ink3);
+  font: 500 10.5px/1.2 var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ag-pd-main :is(table.plain-table, table.data-table) td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--arp-line);
+  color: var(--arp-ink);
+  vertical-align: middle;
+}
+
+.ag-pd-main :is(table.plain-table, table.data-table) tbody tr:hover {
+  background: var(--arp-hover);
+}
+
+.ag-pd-main :is(table.plain-table, table.data-table) td a {
+  color: var(--arp-run);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.ag-pd-main :is(table.plain-table, table.data-table) td a:hover {
+  text-decoration: underline;
+}
+
+.ag-pd-main .scr-empty {
+  margin: 0;
+  padding: 18px 14px;
+  border-bottom: 1px solid var(--arp-line);
+  color: var(--arp-ink3);
+  font: 450 12px/1.4 var(--font-sans);
+  text-align: center;
+}
+
+/* Glasbox dotted hairline canvas & toolbar */
+.ag-pd-main .gb-flow {
+  padding: 18px 16px;
+  border: 1px solid var(--arp-line);
+  border-radius: var(--r-md);
+  background-color: var(--arp-ground);
+  background-image: radial-gradient(color-mix(in srgb, var(--arp-ink3) 26%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.ag-pd-main .gb-toolbar a {
+  color: var(--arp-ink);
+  text-decoration: none;
+  padding: 4px 10px;
+  border: 1px solid var(--arp-ghostEdge);
+  border-radius: var(--r-sm);
+  font: 500 12px/1.2 var(--font-sans);
+}
+
+.ag-pd-main .gb-toolbar a:hover {
+  background: var(--arp-hover);
+}
+
+.ag-pd-main .stp-docs .argus-ask,
+.ag-pd-main .stp-docs .argus-ask-first {
+  border-radius: var(--r-md);
+  border-color: var(--arp-line);
+  background: var(--arp-band);
+}
+
+/* Paper-tinted Evidence Preview Card (1:1 arpv2_workbench_v2.html .paper) */
+.ag-paper {
+  margin: 12px 14px;
+  padding: 11px 13px;
+  border-radius: var(--r-sm);
+  background: var(--arp-paper);
+  color: var(--arp-paper-ink);
+  border: 1px solid var(--arp-line);
+  font: 400 12.5px/1.55 var(--font-serif, Georgia, serif);
+}
+
+.ag-paper mark {
+  background: var(--arp-paper-mark);
+  color: var(--arp-paper-ink);
+  padding: 0 3px;
+  border-radius: var(--r-xs);
+}
+
+.ag-paper-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: 500 10.5px/1.2 var(--font-mono);
+  color: color-mix(in srgb, var(--arp-paper-ink) 78%, var(--arp-paper));
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--arp-paper-ink) 14%, transparent);
+}
+
+/* ---- Research Desk: Full-width layout, slim top chats strip, bottom-pinned Ask ARP composer + integrated Upload ---- */
+.ag-pd-main:has(> .desk-page) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.ag-pd-main .desk-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  max-width: none;
+  overflow: hidden;
+}
+
+.ag-pd-main .desk-page .scr-head {
+  flex: none;
+  height: 42px;
+  min-height: 42px;
+  margin: 0;
+  padding: 0 18px;
+}
+
+/* Slim single-row horizontal chats bar (replaces redundant left Chats side window) */
+.ag-pd-main .desk-page .desk-chats {
+  flex: none;
+  position: static;
+  max-height: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 18px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--arp-line);
+  border-radius: var(--r-sm);
+  background: var(--arp-rail);
+  box-shadow: none;
+  overflow-x: auto;
+}
+
+.ag-pd-main .desk-page .desk-chats h2 {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  font: 500 10.5px/1 var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--arp-ink3);
+  white-space: nowrap;
+}
+
+.ag-pd-main .desk-page .desk-chats .desk-new-chat {
+  flex: none;
+  min-height: 22px;
+  height: 22px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--arp-ghostEdge);
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ag-pd-main .desk-page .desk-chats > p {
+  flex: none;
+  margin: 0;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.ag-pd-main .desk-page .desk-chats ul {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ag-pd-main .desk-page .desk-chats li a {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--arp-line);
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.ag-pd-main .desk-page .desk-chats li a span:last-child {
+  font-size: 10.5px;
+}
+
+/* Scrollable workspace area above the pinned bottom Ask composer */
+.ag-pd-main .desk-page .desk-scroll-area {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Bottom-pinned Ask ARP composer */
+.ag-pd-main .desk-page .desk-composer {
+  flex: none;
+  padding: 10px 18px 12px;
+  border-top: 1px solid var(--arp-line);
+  background: var(--arp-rail);
+}
+
+.ag-pd-main .desk-page .orb-chat {
+  border: 1px solid var(--arp-line);
+  border-radius: var(--r-sm);
+  background: var(--arp-ground);
+  box-shadow: none;
+}
+
+/* Everything else on the desk is a section: a top hairline, no frame or fill. */
+.ag-pd-main .desk-page .desk-saved,
+.ag-pd-main .desk-page .desk-answer,
+.ag-pd-main .desk-page .desk-how,
+.ag-pd-main .desk-page .desk-citation,
+.ag-pd-main .desk-page .desk-earlier {
+  border: 0;
+  border-top: 1px solid var(--arp-line);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.ag-pd-main .desk-page .orb-chat {
+  overflow: hidden;
+}
+
+.orb-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 30px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--arp-line);
+  background: var(--arp-rail);
+}
+
+.orb-chat-title {
+  font: 500 11px/1 var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--arp-ink2);
+}
+
+.orb-chat-head .orb-chat-phase {
+  position: static;
+  inset: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 10.5px/1 var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--arp-ink3);
+}
+
+.orb-chat-head .orb-chat-phase i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--arp-green);
+}
+
+.orb-chat-head .orb-chat-phase.working {
+  color: var(--arp-run);
+}
+
+.orb-chat-head .orb-chat-phase.working i {
+  background: var(--arp-run);
+}
+
+.ag-pd-main .desk-page .orb-chat-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.ag-pd-main .desk-page .orb-chat-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.orb-mini {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  color: var(--arp-ink3);
+  border: 1px solid var(--arp-line);
+  border-radius: var(--r-sm);
+  background: var(--arp-rail);
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.orb-mini svg {
+  display: block;
+}
+
+.orb-mini .orb-ring-outer,
+.orb-mini .orb-ring-inner,
+.orb-mini .orb-core {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.orb-mini.moving {
+  color: var(--arp-run);
+  border-color: var(--arp-run);
+}
+
+.orb-mini.moving .orb-ring-outer {
+  animation: orbMiniSpin 2.4s linear infinite;
+}
+
+.orb-mini.moving .orb-ring-inner {
+  animation: orbMiniSpinRev 1.6s linear infinite;
+}
+
+.orb-mini.moving .orb-core {
+  animation: orbMiniPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes orbMiniSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes orbMiniSpinRev {
+  from { transform: rotate(-28deg); }
+  to { transform: rotate(-388deg); }
+}
+
+@keyframes orbMiniPulse {
+  0%, 100% { opacity: 0.7; transform: scale(0.88); }
+  50% { opacity: 1; transform: scale(1.22); }
+}
+.ag-pd-main .desk-page.scr-page .orb-chat-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--arp-ghostEdge);
+  border-radius: var(--r-sm);
+  background: var(--arp-ground);
+  color: var(--arp-ink);
+  font-size: 13px;
+}
+
+.ag-pd-main .desk-page.scr-page .orb-chat-form button {
+  flex: none;
+  height: 32px;
+  min-height: 32px;
+  min-width: 64px;
+  padding: 0 14px;
+  border-radius: var(--r-sm);
+}
+
+.ag-pd-main .desk-page .desk-try {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.ag-pd-main .desk-page.scr-page .desk-try-chip {
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+}
+
+.ag-pd-main .desk-page .desk-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--arp-line);
+}
+
+.ag-pd-main .desk-page .desk-mode {
+  border-radius: var(--r-sm);
+  padding: 2px;
+}
+
+.ag-pd-main .desk-page.scr-page .desk-mode button {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+}
+
+/* Integrated compact Upload documents strip inside the pinned Ask composer */
+.ag-pd-main .desk-page .desk-composer .desk-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 10px;
+  margin-top: 2px;
+  border: 1px dashed var(--arp-ghostEdge);
+  border-radius: var(--r-sm);
+  background: var(--arp-rail);
+}
+
+.ag-pd-main .desk-page .desk-composer .desk-drop h2 {
+  flex: 0 0 auto;
+  margin: 0;
+  font: 500 11px/1.2 var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--arp-ink2);
+}
+
+.ag-pd-main .desk-page .desk-composer .desk-drop p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--arp-ink3);
+}
+
+.ag-pd-main .desk-page .desk-composer .desk-drop button.link-button {
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  margin: 0;
+  color: var(--arp-run);
+  font-size: 12px;
+}
+
+.ag-pd-main .desk-page .desk-saved {
+  padding: 12px 14px;
+}
+
+.ag-pd-main .desk-page .desk-saved h2 {
+  font-size: 13px;
+}
+
+.ag-pd-main .desk-page.scr-page .desk-saved input[type="search"] {
+  height: 30px;
+  font-size: 12.5px;
+  border-radius: var(--r-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb-mini.moving .orb-ring-outer,
+  .orb-mini.moving .orb-ring-inner,
+  .orb-mini.moving .orb-core {
+    animation: none;
+  }
+}
+/* ---- Prototype B Enhancements: Glasbox Engine Room, Stage Waterfall, Review Decision Box & Profile Trial Preview ---- */
+.ag-pd-main .ag-eng-drawer {
+  margin-top: 14px;
+  border: 0;
+  border-top: 1px solid var(--arp-line);
+  border-radius: 0;
+  background: none;
+  overflow: hidden;
+}
+
+.ag-pd-main .ag-eng-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--arp-rail);
+  color: var(--arp-ink2);
+  font: 500 10.5px/1 var(--font-mono);
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+.ag-pd-main .ag-eng-head:hover {
+  background: var(--arp-hover);
+  color: var(--arp-ink);
+}
+
+.ag-pd-main .ag-eng-log {
+  margin: 0;
+  padding: 8px 12px;
+  list-style: none;
+  max-height: 140px;
+  overflow-y: auto;
+  border-top: 1px solid var(--arp-line);
+  background: var(--arp-ground);
+  font-size: 11px;
+  line-height: 1.55;
+  display: grid;
+  gap: 4px;
+}
+
+.ag-pd-main .ag-eng-log li.muted {
+  display: block;
+  grid-column: 1 / -1;
+}
+
+
+/* Extraction FlowSetup Live Trial Preview & hairline form polish */
+.ag-trial-preview {
+  margin: 0 0 12px;
+}
+
+.flow-setup .flow-set-row select,
+.flow-setup .flow-set-row input {
+  border-radius: var(--r-sm);
+}

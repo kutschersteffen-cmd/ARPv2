@@ -1,0 +1,496 @@
+"""The portfolio store (arp/storage/portfolio_store_factory.py builds it): portfolios, securities,
+companies (`legacy_companies`), holdings snapshots and security resolutions in Postgres, and the side records
+(groups, alert rules, holders, event logs, holdings revisions, observations: arp/storage/postgres_portfolio_records.py).
+"""
+
+from __future__ import annotations
+
+from arp.db.engine import get_engine
+from arp.schemas.common import CompanyRef
+from arp.schemas.portfolio import (
+    Holding,
+    HoldingKind,
+    Portfolio,
+    SecurityRef,
+    SecurityResolution,
+)
+from arp.schemas.value_chain import LinkRule
+from arp.storage.issuer_sectors import IssuerSectorStore, apply_master, apply_master_all
+from arp.storage.postgres_portfolio_records import PortfolioRecords
+
+
+class PostgresPortfolioStore(PortfolioRecords):
+    """Portfolios, securities, companies, holdings snapshots and resolutions are relational; the side records
+    (groups, rules, holders, logs, revisions, observations) are Postgres tables too."""
+
+    def __init__(self, dsn: str, sectors: IssuerSectorStore | None = None) -> None:
+        from sqlalchemy.orm import Session
+
+        self._dsn = dsn
+        self._engine = get_engine(dsn)
+        self._Session = Session
+        self._sectors = sectors  # the security master's sector codes, applied when companies are read
+
+    def _session(self):
+        return self._Session(self._engine)
+
+    # --- portfolios -----------------------------------------------------
+
+    def save_portfolio(self, portfolio: Portfolio) -> None:
+        from arp.db.postgres_models import PortfolioModel
+
+        with self._session() as session:
+            session.merge(
+                PortfolioModel(portfolio_id=portfolio.portfolio_id, name=portfolio.name, tags=list(portfolio.tags))
+            )
+            session.commit()
+
+    def get_portfolio(self, portfolio_id: str) -> Portfolio | None:
+        from arp.db.postgres_models import PortfolioModel
+
+        with self._session() as session:
+            row = session.get(PortfolioModel, portfolio_id)
+            return None if row is None else Portfolio(portfolio_id=row.portfolio_id, name=row.name, tags=list(row.tags))
+
+    def list_portfolios(self) -> list[Portfolio]:
+        from sqlalchemy import select
+
+        from arp.db.postgres_models import PortfolioModel
+
+        with self._session() as session:
+            rows = session.scalars(select(PortfolioModel).order_by(PortfolioModel.portfolio_id)).all()
+            return [Portfolio(portfolio_id=r.portfolio_id, name=r.name, tags=list(r.tags)) for r in rows]
+
+    # --- securities -------------------------------------------------------
+
+    def save_security(self, security: SecurityRef) -> None:
+        from arp.db.companies import company_for
+        from arp.db.postgres_models import SecurityModel
+
+        with self._session() as session:
+            session.merge(
+                SecurityModel(
+                    security_id=security.security_id, isin=security.isin, name=security.name,
+                    asset_class=security.asset_class, currency=security.currency, company_id=security.company_id,
+                    company_uuid=company_for(session, isin=security.isin, universe_id=security.company_id),
+                )
+            )
+            session.commit()
+
+    def get_security(self, security_id: str) -> SecurityRef | None:
+        from arp.db.postgres_models import SecurityModel
+
+        with self._session() as session:
+            row = session.get(SecurityModel, security_id)
+            return None if row is None else _security_from_row(row)
+
+    def list_securities(self) -> list[SecurityRef]:
+        from sqlalchemy import select
+
+        from arp.db.postgres_models import SecurityModel
+
+        with self._session() as session:
+            rows = session.scalars(select(SecurityModel).order_by(SecurityModel.security_id)).all()
+            return [_security_from_row(r) for r in rows]
+
+    # --- companies --------------------------------------------------------
+
+    def save_company(self, company: CompanyRef) -> None:
+        from arp.db.postgres_models import CompanyModel
+
+        with self._session() as session:
+            session.merge(
+                CompanyModel(
+                    company_id=company.company_id, name=company.name, ticker=company.ticker, website=company.website,
+                    cik=company.cik, country=company.country, sector=company.sector, isic_code=company.isic_code,
+                    nace_code=company.nace_code, nace_rev=company.nace_rev, gics_code=company.gics_code,
+                )
+            )
+            session.commit()
+
+    def get_company(self, company_id: str) -> CompanyRef | None:
+        from arp.db.postgres_models import CompanyModel
+
+        with self._session() as session:
+            row = session.get(CompanyModel, company_id)
+            return None if row is None else self._with_master(_company_from_row(row))
+
+    def list_companies(self) -> list[CompanyRef]:
+        from sqlalchemy import select
+
+        from arp.db.postgres_models import CompanyModel
+
+        with self._session() as session:
+            rows = session.scalars(select(CompanyModel).order_by(CompanyModel.company_id)).all()
+            return apply_master_all([_company_from_row(r) for r in rows], self._sectors)
+
+    def _with_master(self, company: CompanyRef) -> CompanyRef:
+        return apply_master(company, self._sectors) if self._sectors else company
+
+    # --- value-chain link rules -------------------------------------------
+
+    def save_link_rule(self, subject: str, rule: LinkRule) -> None:
+        from arp.db.postgres_models import LinkRuleModel
+
+        with self._session() as session:
+            session.merge(LinkRuleModel(subject=subject, **rule.model_dump()))
+            session.commit()
+
+    def get_link_rule(self, subject: str) -> LinkRule | None:
+        from arp.db.postgres_models import LinkRuleModel
+
+        with self._session() as session:
+            row = session.get(LinkRuleModel, subject)
+            return None if row is None else LinkRule(kind=row.kind, parts=row.parts, set_by=row.set_by, set_at=row.set_at)
+
+    def list_link_rules(self) -> dict[str, LinkRule]:
+        from sqlalchemy import select
+
+        from arp.db.postgres_models import LinkRuleModel
+
+        with self._session() as session:
+            return {
+                r.subject: LinkRule(kind=r.kind, parts=r.parts, set_by=r.set_by, set_at=r.set_at)
+                for r in session.scalars(select(LinkRuleModel)).all()
+            }
+
+    def delete_link_rule(self, subject: str) -> None:
+        from sqlalchemy import delete
+
+        from arp.db.postgres_models import LinkRuleModel
+
+        with self._session() as session:
+            session.execute(delete(LinkRuleModel).where(LinkRuleModel.subject == subject))
+            session.commit()
+
+    # --- security resolutions ----------------------------------------------
+
+    def save_resolution(self, resolution: SecurityResolution) -> None:
+        from arp.db.companies import company_for
+        from arp.db.postgres_models import SecurityResolutionModel
+
+        with self._session() as session:
+            session.merge(
+                SecurityResolutionModel(
+                    security_id=resolution.security_id, company_id=resolution.company_id,
+                    company_uuid=company_for(session, universe_id=resolution.company_id),
+                    confidence=resolution.confidence, method=resolution.method,
+                    needs_review=resolution.needs_review, resolved_at=resolution.resolved_at,
+                )
+            )
+            session.commit()
+
+    def get_resolution(self, security_id: str) -> SecurityResolution | None:
+        from arp.db.postgres_models import SecurityResolutionModel
+
+        with self._session() as session:
+            row = session.get(SecurityResolutionModel, security_id)
+            return None if row is None else _resolution_from_row(row)
+
+    def list_resolutions(self) -> dict[str, SecurityResolution]:
+        """security_id -> its resolution, in one query."""
+        from sqlalchemy import select
+
+        from arp.db.postgres_models import SecurityResolutionModel
+
+        with self._session() as session:
+            return {r.security_id: _resolution_from_row(r) for r in session.scalars(select(SecurityResolutionModel))}
+
+    def list_resolutions_needing_review(self) -> list[SecurityResolution]:
+        from sqlalchemy import select
+
+        from arp.db.postgres_models import SecurityResolutionModel
+
+        with self._session() as session:
+            rows = session.scalars(
+                select(SecurityResolutionModel).where(SecurityResolutionModel.needs_review.is_(True))
+            ).all()
+            return [_resolution_from_row(r) for r in rows]
+
+    # --- holdings snapshots -------------------------------------------------
+
+    def save_snapshot(self, holder_id: str, as_of_date: str, holdings: list[Holding], *, kind: HoldingKind = "portfolio") -> None:
+        """Replaces any existing rows for this exact (kind, holder_id,
+        as_of_date) before inserting -- makes re-running an ingestion for
+        the same date idempotent (matches PostgresPortfolioStore.save_snapshot's
+        file-overwrite semantics) rather than accumulating duplicate rows.
+        """
+        from functools import cache
+
+        from sqlalchemy import delete
+
+        from arp.db.companies import company_for
+        from arp.db.postgres_models import HoldingModel
+
+        with self._session() as session:
+            company = cache(lambda key, scheme, isin: company_for(session, issuer_key=key, issuer_scheme=scheme, isin=isin))
+            session.execute(
+                delete(HoldingModel).where(
+                    HoldingModel.kind == kind, HoldingModel.portfolio_id == holder_id, HoldingModel.as_of_date == as_of_date
+                )
+            )
+            session.add_all(
+                [
+                    HoldingModel(
+                        kind=h.kind, portfolio_id=h.holder_id, security_id=h.security_id, as_of_date=h.as_of_date,
+                        isin=h.isin, issuer_key=h.issuer_key, issuer_scheme=h.issuer_scheme, source=h.source,
+                        source_ref=h.source_ref, currency=h.currency, quantity=h.quantity, price=h.price,
+                        market_value=h.market_value, fx_rate_to_eur=h.fx_rate_to_eur,
+                        market_value_eur=h.market_value_eur, shares=h.shares, free_float=h.free_float,
+                        weight_pct=h.weight_pct, company_id=company(h.issuer_key, h.issuer_scheme, h.isin),
+                    )
+                    for h in holdings
+                ]
+            )
+            session.commit()
+
+    def load_snapshot(self, holder_id: str, as_of_date: str, *, kind: HoldingKind = "portfolio") -> list[Holding]:
+        """One holder's holdings for *exactly* this date -- the
+        relational equivalent of reading that one snapshot file, so it
+        returns nothing for a date never pulled. Deliberately not routed
+        through load_holdings_as_of, whose contract is the different
+        "latest on or before" question."""
+        from sqlalchemy import select
+
+        from arp.db.postgres_models import HoldingModel
+
+        with self._session() as session:
+            rows = session.scalars(
+                select(HoldingModel).where(
+                    HoldingModel.kind == kind, HoldingModel.portfolio_id == holder_id, HoldingModel.as_of_date == as_of_date
+                ).order_by(HoldingModel.id)  # the order the holdings were saved in
+            ).all()
+            return [_holding_from_row(r) for r in rows]
+
+    def list_snapshot_dates(self, holder_id: str, *, kind: HoldingKind = "portfolio") -> list[str]:
+        from sqlalchemy import select
+
+        from arp.db.postgres_models import HoldingModel
+
+        with self._session() as session:
+            rows = session.scalars(
+                select(HoldingModel.as_of_date)
+                .where(HoldingModel.kind == kind, HoldingModel.portfolio_id == holder_id)
+                .distinct()
+                .order_by(HoldingModel.as_of_date)
+            ).all()
+            return list(rows)
+
+    def latest_snapshot_date(self, holder_id: str, *, kind: HoldingKind = "portfolio") -> str | None:
+        dates = self.list_snapshot_dates(holder_id, kind=kind)
+        return dates[-1] if dates else None
+
+    def all_snapshot_dates(self) -> list[str]:
+        from sqlalchemy import select
+
+        from arp.db.postgres_models import HoldingModel
+
+        with self._session() as session:
+            rows = session.scalars(
+                select(HoldingModel.as_of_date)
+                .where(HoldingModel.kind == "portfolio")
+                .distinct()
+                .order_by(HoldingModel.as_of_date)
+            ).all()
+            return list(rows)
+
+    def _latest_snapshot_per_portfolio(self, as_of_date: str, portfolio_ids: list[str] | None):
+        """Subquery of (portfolio_id, as_of_date) giving each portfolio's
+        most recent snapshot date on or before `as_of_date` -- the SQL
+        form of PostgresPortfolioStore.load_holdings_as_of's per-portfolio
+        `max(d for d in dates if d <= as_of)`.
+
+        This exists because portfolios are pulled on independent
+        schedules, so the requested date is usually *not* a date every
+        portfolio has. Matching `as_of_date` exactly (what this store did
+        before) silently dropped every portfolio not pulled on that exact
+        day and returned nothing at all for a date between snapshots --
+        producing a smaller number, not an error, for the same holdings.
+
+        `as_of_date` is an ISO-8601 string column, so `<=` compares
+        lexicographically, which for that format is chronological order.
+        """
+        from sqlalchemy import func, select
+
+        from arp.db.postgres_models import HoldingModel
+
+        stmt = (
+            select(
+                HoldingModel.portfolio_id.label("portfolio_id"),
+                func.max(HoldingModel.as_of_date).label("as_of_date"),
+            )
+            .where(HoldingModel.kind == "portfolio", HoldingModel.as_of_date <= as_of_date)
+            .group_by(HoldingModel.portfolio_id)
+        )
+        if portfolio_ids:
+            stmt = stmt.where(HoldingModel.portfolio_id.in_(portfolio_ids))
+        return stmt.subquery()
+
+    def _holdings_as_of_join(self, as_of_date: str, portfolio_ids: list[str] | None):
+        """The join condition every as-of query shares: a holding row is
+        in scope when its (portfolio_id, as_of_date) is that portfolio's
+        latest snapshot on or before the requested date."""
+        from arp.db.postgres_models import HoldingModel
+
+        latest = self._latest_snapshot_per_portfolio(as_of_date, portfolio_ids)
+        return latest, (HoldingModel.kind == "portfolio") & (HoldingModel.portfolio_id == latest.c.portfolio_id) & (
+            HoldingModel.as_of_date == latest.c.as_of_date
+        )
+
+    def load_holdings_as_of(self, as_of_date: str, portfolio_ids: list[str] | None = None) -> list[Holding]:
+        """Holdings across (optionally filtered) portfolios, using each
+        portfolio's most recent snapshot on or before `as_of_date`
+        (tests/test_portfolio_store_contract.py)."""
+        from sqlalchemy import select
+
+        from arp.db.postgres_models import HoldingModel
+
+        latest, on_clause = self._holdings_as_of_join(as_of_date, portfolio_ids)
+        with self._session() as session:
+            rows = session.scalars(select(HoldingModel).join(latest, on_clause).order_by(HoldingModel.id)).all()
+            return [_holding_from_row(r) for r in rows]
+
+    def market_value_by_security(self, as_of_date: str) -> dict[str, float]:
+        """Market value in EUR per security over `load_holdings_as_of`'s picks, summed in SQL (no Holding object per row)."""
+        from sqlalchemy import func, select
+
+        from arp.db.postgres_models import HoldingModel
+
+        latest, on_clause = self._holdings_as_of_join(as_of_date, None)
+        stmt = select(HoldingModel.security_id, func.sum(HoldingModel.market_value_eur)).join(latest, on_clause).group_by(HoldingModel.security_id)
+        with self._session() as session:
+            return {sid: float(total or 0.0) for sid, total in session.execute(stmt).all()}
+
+    # --- the payoff: a real relational join ---
+
+    def _dimension_column(self, dimension: str):
+        """SQL expression for one of aggregation.DIMENSIONS, matching
+        aggregation._dimension_value exactly -- including `company_name`'s
+        fall back to the security's own name when the issuer hasn't been
+        resolved yet, which is what keeps an unresolved security visible in
+        a result instead of silently dropping out of it.
+        """
+        from sqlalchemy import func
+
+        from arp.db.postgres_models import CompanyModel, HoldingModel, SecurityModel
+
+        columns = {
+            "portfolio_id": HoldingModel.portfolio_id,
+            "asset_class": SecurityModel.asset_class,
+            "currency": SecurityModel.currency,
+            "company_id": SecurityModel.company_id,
+            "company_name": func.coalesce(CompanyModel.name, SecurityModel.name),
+            "sector": CompanyModel.sector,
+            "country": CompanyModel.country,
+        }
+        if dimension not in columns:
+            raise ValueError(f"Unknown aggregation dimension: {dimension!r}. Valid: {tuple(columns)}")
+        return columns[dimension]
+
+    def aggregate_holdings_by(
+        self,
+        as_of_date: str,
+        group_by: str,
+        *,
+        portfolio_ids: list[str] | None = None,
+        security_filter: dict[str, str] | None = None,
+    ) -> tuple[list[tuple[str | None, float, int]], float]:
+        """Grouped market-value sums plus holding counts, and the grand
+        total -- everything `aggregation.aggregate` needs for the
+        `market_value_sum` metric, computed in one SQL statement over the
+        holdings x securities x companies join instead of loading every
+        JSONL snapshot into Python.
+
+        This is what makes the relational backend worth configuring:
+        `arp/portfolio/analytics.py::execute` routes through here when the
+        configured store offers it.
+
+        Returns rows ordered by group value, with NULL group values left as
+        None for the caller to label -- `aggregation.aggregate` renders
+        those as "(unresolved)" and this store does not duplicate that
+        decision. The date is resolved per portfolio exactly as
+        load_holdings_as_of resolves it.
+        """
+        from sqlalchemy import func, select
+
+        from arp.db.postgres_models import CompanyModel, HoldingModel, SecurityModel
+
+        group_col = self._dimension_column(group_by)
+        latest, on_clause = self._holdings_as_of_join(as_of_date, portfolio_ids)
+        market_value = func.sum(HoldingModel.market_value_eur)
+        stmt = (
+            select(group_col, market_value, func.count())
+            .join(latest, on_clause)
+            # Outer joins, so a holding whose security or issuer is missing
+            # still contributes to the total, grouped under "(unresolved)" rather than dropped.
+            .outerjoin(SecurityModel, SecurityModel.security_id == HoldingModel.security_id)
+            .outerjoin(CompanyModel, CompanyModel.company_id == SecurityModel.company_id)
+        )
+        for key, value in (security_filter or {}).items():
+            stmt = stmt.where(self._dimension_column(key) == value)
+        stmt = stmt.group_by(group_col).order_by(group_col)
+
+        with self._session() as session:
+            rows = [
+                (key, round(float(total), 2), int(count)) for key, total, count in session.execute(stmt).all()
+            ]
+        return rows, round(sum(total for _key, total, _count in rows), 2)
+
+
+def _holding_from_row(row) -> Holding:
+    return Holding(
+        holder_id=row.portfolio_id, kind=row.kind, security_id=row.security_id, as_of_date=row.as_of_date,
+        isin=row.isin, issuer_key=row.issuer_key, issuer_scheme=row.issuer_scheme, source=row.source,
+        source_ref=row.source_ref, currency=row.currency, quantity=row.quantity, price=row.price,
+        market_value=row.market_value, fx_rate_to_eur=row.fx_rate_to_eur, market_value_eur=row.market_value_eur,
+        shares=row.shares, free_float=row.free_float, weight_pct=row.weight_pct,
+    )
+
+
+def _security_from_row(row) -> SecurityRef:
+    return SecurityRef(
+        security_id=row.security_id, isin=row.isin, name=row.name, asset_class=row.asset_class,
+        currency=row.currency, company_id=row.company_id,
+    )
+
+
+def _company_from_row(row) -> CompanyRef:
+    return CompanyRef(
+        company_id=row.company_id, name=row.name, ticker=row.ticker, website=row.website, cik=row.cik,
+        country=row.country, sector=row.sector, isic_code=row.isic_code,
+        nace_code=row.nace_code, nace_rev=row.nace_rev or "2", gics_code=row.gics_code,
+    )
+
+
+def _resolution_from_row(row) -> SecurityResolution:
+    return SecurityResolution(
+        security_id=row.security_id, company_id=row.company_id, confidence=row.confidence, method=row.method,
+        needs_review=row.needs_review, resolved_at=row.resolved_at,
+    )
+
+
+def holdings_date_label(holdings: list[Holding], between: str = " to ") -> tuple[str, str]:
+    """(label, newest date) of the snapshot dates the holdings really carry: "2026-10-31", or "2026-10-30 to
+    2026-10-31" when portfolios were last loaded on different days. `load_holdings_as_of` takes each portfolio's
+    own latest snapshot, so the date asked for is not the date of every row."""
+    dates = sorted({h.as_of_date for h in holdings})
+    return (dates[0] if len(dates) == 1 else f"{dates[0]}{between}{dates[-1]}"), dates[-1]
+
+
+def portfolio_directories(store: PostgresPortfolioStore) -> tuple[dict[str, SecurityRef], dict[str, CompanyRef]]:
+    """The (securities, companies) id -> reference lookups every caller
+    that resolves holdings needs. One definition so a future filter,
+    cache, or unresolved-company_id fallback lands everywhere at once
+    rather than in whichever call site the author happened to open.
+    """
+    securities = {s.security_id: s for s in store.list_securities()}
+    companies = {c.company_id: c for c in store.list_companies()}
+    # A security loaded through holdings intake has no company of its own: its issuer, as the security master
+    # resolved it, is its resolution. Without this an uploaded portfolio is one "(unresolved)" row everywhere.
+    # shortcut: one lookup per security that has no company; a bulk read if uploaded securities reach the thousands.
+    for sid, sec in securities.items():
+        if sec.company_id is None:
+            res = store.get_resolution(sid)
+            if res is not None and res.company_id and not res.needs_review:
+                securities[sid] = sec.model_copy(update={"company_id": res.company_id})
+    return securities, companies

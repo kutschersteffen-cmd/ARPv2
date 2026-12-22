@@ -1,0 +1,118 @@
+---
+type: frontend architecture
+title: Frontend application
+description: The React 19 + Vite single-page app in frontend/src, covering hash routing with lazily loaded pages, the single API client with bearer-token auth, the generated OpenAPI types and the compile-time API contract, and the extraction, review and run screens.
+tags: [frontend, react, vite, api-client, routing, review-ui]
+sources:
+  - id: openwiki-source-1047363cf615000e4c9bb694
+    resource: repo://frontend/package.json
+  - id: openwiki-source-e1203af9dfebfe1b0264745d
+    resource: repo://frontend/src/api/client.ts
+  - id: openwiki-source-c19532cf98f6988dc30041f9
+    resource: repo://frontend/src/api/contract.ts
+  - id: openwiki-source-c459157ac82e73dd928e2875
+    resource: repo://frontend/src/api/typedClient.ts
+  - id: openwiki-source-454c9bcdde0b77b35e0fc994
+    resource: repo://frontend/src/App.tsx
+  - id: openwiki-source-3cd7e934ac5cfb7fc6b8bf4f
+    resource: repo://frontend/src/features/argus/index.ts
+  - id: openwiki-source-4b14405022447966efb7e84e
+    resource: repo://frontend/src/lib/auth.ts
+  - id: openwiki-source-88e289bd6c07b4f09a4f703a
+    resource: repo://frontend/src/lib/poll.ts
+  - id: openwiki-source-c2d23bc6c2ea0df1a1314fb6
+    resource: repo://frontend/src/lib/queryClient.ts
+  - id: openwiki-source-4b6b17b893bb22d3b91267cf
+    resource: repo://frontend/src/lib/theme.ts
+  - id: openwiki-source-4622f09188c7b2fdc738352b
+    resource: repo://frontend/src/main.tsx
+generated: { by: "claude-code", at: "2026-12-20T17:32:31.802Z" }
+verified:
+  - by: openwiki/0.7.2
+    at: 2026-12-20T17:32:31.802Z
+---
+
+# Frontend application
+
+`frontend/src` is a React 19 single-page app built with Vite (`frontend/package.json`). It is the authoring,
+monitoring and review UI for the FastAPI backend. Navigation uses `HashRouter` from `react-router-dom`, server state
+uses TanStack Query, and almost all page state lives in component state and a few shell-level hooks.
+
+## Entry and shell
+
+- `frontend/src/main.tsx` mounts `<App/>` in `StrictMode`. It also listens for `vite:preloadError`: a tab left open
+  across a deploy points at old hashed chunks, so the app reloads once (at most every 10 s) instead of going blank. The
+  Orb's optional 3D scene is exempt and falls back to its still picture.
+- `frontend/src/App.tsx` (about 500 lines) is the shell. It owns the route, the rail and workspace pane, the command
+  palette (Ctrl/Cmd+K), the "Needs you" counts, the Ask chat and the context panel, and it renders the active page
+  inline.
+
+### Routing
+
+The URL hash is the source of truth: `#/<tab>/<param>...`. `parsePath` maps it to a `TABS` id plus params; unknown
+tabs fall back to `home`, and old ids (`themeMachine`, `designStudio`, `processes`) are redirected. Refresh, Back and
+pasted links therefore land on the same view, for example `#/argus/run/<id>` or `#/companies/<ref>`. When the address
+changes, the app asks the open screen whether it may be left (`canLeave`, `frontend/src/lib/leaveGuard.ts`); if the
+screen refuses, the old address is put back with a replace navigation. Workspace tabs are `home`, `stewardiq`, `argus`,
+`transitionIntel` (Design Studio), `rdLab` (Theme Lab) and `dataHub`, plus many screens reached from them.
+
+### Features and lazy pages
+
+The architecture rule is one barrel per domain: `frontend/src/features/<domain>/index.ts` (`argus`, `data_hub`,
+`rd_lab`, `stewardiq`, `transition`, and `agent`). A barrel re-exports its pages as `React.lazy` imports, and `App.tsx`
+imports pages from the barrels. In practice most page and component files still sit outside `features/`, in
+`frontend/src/pages` and `frontend/src/components`; the barrels point at them.
+
+### Shell state and the context panel
+
+The shell keeps panel content in `App` state through `useContextPanel` and `useContextSelection`
+(`frontend/src/lib/contextPanel.ts`), and the Ask composer state through `useAskChat`. Because pages render inline under
+`App`, an unstable `useMemo` dependency or a new `?? []` default in a page that feeds the panel selection can re-render
+the whole app in a loop; the audit of 2026-12-20 found three crash screens of that kind. Memoise stable values.
+`ErrorBoundary` (`frontend/src/components/ErrorBoundary.tsx`) catches render errors per screen.
+
+On every route change and after every decision (`arp:decided` events, `frontend/src/lib/announce.ts`) the shell
+invalidates the `waiting`, `allRuns`, `reviewItems` and `ratings` queries (`frontend/src/lib/queryClient.ts`), so the
+"Needs you" counters follow; the review-items refetch on each navigation is a known cost.
+
+### Themes
+
+Two palettes cover the whole app: Marine (dark, the default) and Schneeweiß (light), the same `--arp-*` tokens in
+`frontend/src/index.css` with different values. The choice lives in `data-theme` on `<html>` and in `localStorage`
+(`frontend/src/lib/theme.ts`, `arp.theme`); `public/theme-init.js` sets it before first paint. `DESIGN.md` describes the
+look.
+
+## API access
+
+Two clients coexist:
+
+- `frontend/src/api/client.ts` exports one `api` object with a method per endpoint (about 300 hand-written
+  `request<T>()` calls). `request<T>()` prefixes `API_BASE` (`VITE_API_BASE`, default `http://localhost:8000`; the
+  one-port build uses `.`), goes through `authFetch` (adds `Authorization: Bearer <token>`, clears the token on 401 and
+  throws `Error("<status>: <detail>")` on any non-2xx response) and sets the JSON content type unless the body is
+  `FormData`. `fetchFile`, `downloadFile` and `openFile` cover authenticated downloads.
+- `frontend/src/api/typedClient.ts` wraps `openapi-fetch` over the generated `paths` type, with the same bearer
+  middleware. New calls should use it with TanStack Query.
+
+`frontend/src/lib/auth.ts` keeps the token in `localStorage` under `arp.token`, with an in-memory fallback.
+
+### Typed contract
+
+The backend's OpenAPI schema is exported to `frontend/src/api/openapi.json`, and `npm run gen:api` generates
+`frontend/src/api/schema.gen.ts` from it; both files are generated. `frontend/src/api/contract.ts` is a compile-time
+check: each `Satisfies<Served<S["X"]>, FrontendType>` line fails `tsc -b` when a backend response model no longer fits
+the hand-written frontend type. It has about a dozen lines for far more calls, so older calls are not covered; a new
+typed `request<T>()` against an endpoint with a response model should get a line there.
+
+## Polling
+
+`usePoll` and `pollAfter` (`frontend/src/lib/poll.ts`) re-run a function a fixed interval after each call settles and
+pause while the tab is hidden, firing as soon as it is visible again. A shared beat keeps one poll loop per key
+however many components hold it.
+
+## Checks
+
+`npm run lint` (oxlint), `npx tsc -b` (which includes the API contract) and `npm test` (Node's test runner over
+`frontend/tests/*.test.ts`, then vitest). `npm run dead-code:check` runs knip with an issue ceiling. Backend routes the
+screens drive are described in [System architecture](overview.md) and [Data flow: documents to UI](data-flow.md); a
+value's lifecycle is in [Runs, persistence and review](../operations/runs-and-review.md).

@@ -1,0 +1,30 @@
+"""A batch is the set of extraction runs sharing `params.batch_id` (see `POST /api/extraction/batches`)."""
+
+from __future__ import annotations
+
+from arp.db.runs import RunStore
+from arp.job_runtime.job_manager import JobManager
+from arp.job_runtime.jobs import cancel_queued
+from arp.schemas.common import JobStatus, RunManifest
+
+
+def batch_runs(run_store: RunStore, batch_id: str) -> list[RunManifest]:
+    """The batch's sub-runs in `batch_index` order; empty when there is no such batch."""
+    runs = [m for m in run_store.list_runs("extraction") if m.params.get("batch_id") == batch_id]
+    return sorted(runs, key=lambda m: m.params.get("batch_index", 0))
+
+
+def cancel_batch(run_store: RunStore, batch_id: str) -> dict:
+    """Marks every pending sub-run `cancelled` and asks the running one to stop, as `/runs/{id}/cancel` does.
+    The jobs of the sub-runs that never started are cancelled too, so no worker claims them."""
+    jobs = JobManager(run_store)
+    for m in batch_runs(run_store, batch_id):
+        jobs.cancel_if_pending(m.run_id)
+        if cancel_queued(run_store.dsn, m.run_id) and run_store.load_manifest(m.run_id).status == JobStatus.RUNNING:
+            jobs.request_cancel(m.run_id)  # a started run whose worker was lost and whose job waits to be retried: no one
+            jobs.finish_run(m.run_id)  # would ever read the request
+    # Read again: a sub-run that started in between is running now, and nothing else is pending.
+    running = [m.run_id for m in batch_runs(run_store, batch_id) if m.status == JobStatus.RUNNING]
+    for run_id in running:
+        jobs.request_cancel(run_id)
+    return {"batch_id": batch_id, "cancelling": running}

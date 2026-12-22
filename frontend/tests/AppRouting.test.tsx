@@ -1,0 +1,265 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useNavigate } from "react-router-dom";
+import Root, { AppEntry } from "../src/App";
+import { api } from "../src/api/client";
+import { ErrorBoundary } from "../src/components/ErrorBoundary";
+import { setLeaveGuard } from "../src/lib/leaveGuard";
+import { createQueryClient } from "../src/lib/queryClient";
+
+function requestUrl(input: RequestInfo | URL): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+}
+
+function renderEntry(initialEntries: string[], extra?: React.ReactNode) {
+  const client = createQueryClient();
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={initialEntries}>
+        <AppEntry />
+        {extra}
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+// Stub WebGL / canvas / dialog / matchMedia / scrollTo for jsdom.
+beforeEach(() => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function () {
+      this.setAttribute("open", "");
+    };
+  }
+  if (!HTMLDialogElement.prototype.close) {
+    HTMLDialogElement.prototype.close = function () {
+      this.removeAttribute("open");
+    };
+  }
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/api/me")) {
+        return new Response(JSON.stringify({ id: "u1", name: "Analyst", role: "analyst" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/waiting")) {
+        return new Response(JSON.stringify({ total: 0, by_type: {} }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/stewardship/drafts")) {
+        return new Response(JSON.stringify({ drafts: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.includes("/api/theme-graph")) {
+        return new Response(JSON.stringify({ detail: "no graph" }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.includes("/api/runs")) {
+        return new Response(JSON.stringify({ runs: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.includes("/api/agent/plans") || url.includes("/api/agent/ask") || url.includes("/api/agent/explorations") || url.includes("/api/agent/refine")) {
+        return new Response(JSON.stringify({ plans: [], threads: [], explorations: [], items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } });
+    }),
+  );
+});
+
+afterEach(() => {
+  setLeaveGuard(null);
+  cleanup();
+  vi.unstubAllGlobals();
+  window.location.hash = "";
+});
+
+function NavButton({ to, label }: { to: string; label: string }) {
+  const nav = useNavigate();
+  return <button onClick={() => nav(to)}>{label}</button>;
+}
+
+describe("App routing with HashRouter / MemoryRouter", () => {
+  it("renders Landing on / and /welcome", () => {
+    const { unmount } = renderEntry(["/"]);
+    expect(document.querySelector(".app-shell-start")).toBeNull();
+    unmount();
+
+    renderEntry(["/welcome"]);
+    expect(document.querySelector(".app-shell-start")).toBeNull();
+  });
+
+  it("a phone shows the workspace pane even when it was hidden on a wide screen (S8-01)", async () => {
+    localStorage.setItem("arp.leftHidden", "1");
+    vi.stubGlobal("matchMedia", vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(max-width: 759px)", media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    })));
+    try {
+      renderEntry(["/companies"]);
+      await waitFor(() => expect(document.querySelector(".wb-list-wrap")).not.toBeNull());
+      expect(document.querySelector(".app-shell")?.getAttribute("data-phone")).toBe("list");
+    } finally {
+      localStorage.removeItem("arp.leftHidden");
+    }
+  });
+
+  it("renders the app shell and Start page on /home and unknown routes", async () => {
+    renderEntry(["/home"]);
+    expect(screen.getByText("Skip to content")).toBeTruthy();
+    await waitFor(() => expect(document.title).toContain("Start"));
+    cleanup();
+
+    renderEntry(["/does-not-exist"]);
+    await waitFor(() => expect(document.title).toContain("Start"));
+  });
+
+  it("the company routes: the list, one company's page, and its old facts address, which opens the data tab (research-workbench AC-25, AC-30)", async () => {
+    // Spec research-workbench slice 3: `#/companies/<ref>/facts` is the data tab, and `#/companies/<ref>` opens the overview.
+    const fetchBefore = fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!requestUrl(input).includes("/ledger")) return fetchBefore(input, init);
+      const head = { id: "c-1", name: "Acme Holdings", ticker: null, sector: null, country: null, identifiers: [], parent: null, latest_filing: null, revenue: null, capex: null, rnd: null, capex_pct: null, rnd_pct: null };
+      const content = { risks: [], risk_count: 0, concentration: { top_segment: null } };
+      return new Response(JSON.stringify({ head, tab: "profile", content }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    renderEntry(["/companies"]);
+    expect(await screen.findByRole("heading", { name: "Companies", level: 1 })).toBeTruthy();
+    cleanup();
+
+    renderEntry(["/companies/c-1/facts"]);
+    expect(await screen.findByRole("heading", { name: "Ledger", level: 2 })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Data and documents" }).getAttribute("aria-selected")).toBe("true");
+    cleanup();
+
+    renderEntry(["/companies/c-1"]);
+    expect(await screen.findByRole("heading", { name: "Acme Holdings", level: 1 })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+  });
+
+  it("redirects retired routes and legacy aliases to their target screens", async () => {
+    renderEntry(["/extraction"]);
+    await waitFor(() => expect(document.title).toContain("Argus View"));
+    cleanup();
+
+    renderEntry(["/themeMachine"]);
+    await waitFor(() => expect(document.title).toContain("Theme Lab"));
+    cleanup();
+
+    renderEntry(["/processes/extract"]);
+    await waitFor(() => expect(document.title).toContain("Argus View"));
+  });
+
+  it("R&D Lab pages carry no pinned Ask ARP window and no Ask about input: the panel's Ask tab replaces it (context-panel AC-11)", async () => {
+    vi.spyOn(api, "listTaxonomies").mockResolvedValue({ taxonomies: [] } as never);
+    for (const path of ["/taxonomy", "/designStrategy", "/valueChain", "/valueChain/some-node"]) {
+      renderEntry([path]);
+      await screen.findByRole("heading", { level: 1 });
+      expect(document.querySelector("aside.ask-panel")).toBeNull();
+      expect(screen.queryByLabelText(/^Ask about/)).toBeNull();
+      cleanup();
+    }
+    vi.restoreAllMocks();
+  });
+
+  it("blocks navigation when canLeave() returns false without scrolling to top", async () => {
+    const guard = vi.fn(() => false);
+    setLeaveGuard(guard);
+    renderEntry(["/home"], <NavButton to="/rdLab" label="Go RD" />);
+    await waitFor(() => expect(document.title).toContain("Start"));
+    fireEvent.click(screen.getByText("Go RD"));
+    await waitFor(() => expect(guard).toHaveBeenCalledTimes(1));
+    expect(document.title).toContain("Start");
+    expect(window.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("opens command palette on Ctrl+K and navigates to Agent on Ctrl+J when allowed", async () => {
+    renderEntry(["/home"]);
+    await waitFor(() => expect(document.title).toContain("Start"));
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    await waitFor(() => expect(document.title).toBe("Agent · ARP"));
+  });
+
+  it("mounts default Root with HashRouter cleanly", async () => {
+    window.location.hash = "#/home";
+    render(<Root />);
+    await waitFor(() => expect(document.title).toContain("Start"));
+  });
+
+  it("clears ErrorBoundary error when resetKey changes", () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    function Boom({ fail }: { fail: boolean }) {
+      if (fail) throw new Error("boom");
+      return <div>recovered</div>;
+    }
+    const { rerender } = render(
+      <ErrorBoundary resetKey="a">
+        <Boom fail={true} />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByText("This screen stopped working")).toBeTruthy();
+    rerender(
+      <ErrorBoundary resetKey="b">
+        <Boom fail={false} />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByText("recovered")).toBeTruthy();
+    errSpy.mockRestore();
+  });
+});
+
+describe("Taxonomy routes (theme-catalog slice 6)", () => {
+  const taxonomy = { taxonomy_id: "tax_wind", name: "Offshore wind", derivation_method: "manual", version: 1, status: "draft", ratified_by: null, source_notes: "From theme catalog tc_2", theme: { name: "Offshore wind", description: "", activities: [] } };
+
+  beforeEach(() => {
+    vi.spyOn(api, "listTaxonomies").mockResolvedValue({ taxonomies: [taxonomy] } as never);
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = requestUrl(input);
+      if (url.includes("/api/theme-catalog/gaps")) return new Response(JSON.stringify({ uncovered: [], covered: 163, total: 163 }), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (url.includes("/api/theme-catalog")) return new Response(JSON.stringify({ candidates: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      return fallback(input, init);
+    });
+  });
+
+  it("#/taxonomy/catalog opens the Theme catalog tab", async () => {
+    renderEntry(["/taxonomy/catalog"]);
+    expect(await screen.findByText("163 of 163 sectors covered")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Theme catalog" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("#/taxonomy/open/<id> lands on the theme stepper of that taxonomy", async () => {
+    vi.spyOn(api, "listTaxonomyVersions").mockResolvedValue({ versions: [taxonomy] } as never);
+    renderEntry(["/taxonomy/open/tax_wind"]);
+    expect((await screen.findByRole("heading", { level: 1, name: "Offshore wind" })).textContent).toBe("Offshore wind");
+    expect(screen.queryByRole("tablist", { name: "Steps" })).toBeNull(); // slice 6: the steps are the list pane's dot stepper
+  });
+
+  it("#/taxonomy/new is New theme (spec workbench-shell AC-24)", async () => {
+    renderEntry(["/taxonomy/new"]);
+    expect(await screen.findByRole("heading", { level: 1, name: "New theme" })).toBeTruthy();
+    expect(screen.queryByText("1. Method & theme")).toBeNull();
+  });
+});

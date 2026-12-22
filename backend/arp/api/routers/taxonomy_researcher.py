@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from arp.agents.taxonomy_researcher import (
+    TaxonomyResearcherScheduler,
+    create_taxonomy_research_run,
+)
+from arp.api.deps import Limit, Offset, get_taxonomy_store, settings_dep
+from arp.api.run_scheduling import schedule_job
+from arp.config import Settings
+from arp.db.runs import RunStore
+from arp.db.session import require_dsn
+from arp.runtime.schedulers import get_taxonomy_researcher_scheduler, get_web_search_client
+from arp.schemas.taxonomy_researcher import TaxonomyResearcherScheduleConfig
+from arp.storage.taxonomy_store import TaxonomyStore
+
+router = APIRouter(prefix="/api/taxonomy-researcher", tags=["taxonomy-researcher"])
+
+
+def _run_store(settings: Settings = Depends(settings_dep)) -> RunStore:
+    return RunStore(require_dsn(settings), settings.runs_dir)
+
+
+class TaxonomyResearchRunRequest(BaseModel):
+    taxonomy_ids: list[str] | None = None
+
+
+@router.post("/runs")
+async def start_taxonomy_research_run(
+    req: TaxonomyResearchRunRequest,
+    settings: Settings = Depends(settings_dep),
+    run_store: RunStore = Depends(_run_store),
+    taxonomy_store: TaxonomyStore = Depends(get_taxonomy_store),
+) -> dict:
+    """Manual trigger: 'scan now' for every ratified taxonomy (or just
+    `taxonomy_ids`, if given). Uses the exact same pipeline the automatic
+    schedule uses. Only ever writes new DRAFT taxonomy versions --
+    ratification stays a separate, human-only step."""
+    get_web_search_client()  # the same fail-fast for its own construction as the LLM clients' in schedule_job
+
+    # Through the shared helper: it resolves the LLM clients before create_fn runs, so an unconfigured key 503s
+    # instead of leaving a "running" manifest that nothing will ever finish.
+    run_id = schedule_job(
+        "taxonomy_research_run",
+        create_fn=lambda: create_taxonomy_research_run(taxonomy_store, run_store, req.taxonomy_ids, "manual"),
+        params={"taxonomy_ids": req.taxonomy_ids}, settings=settings, run_store=run_store,
+    )
+    return {"run_id": run_id}
+
+
+@router.get("/runs/{run_id}/results")
+def get_taxonomy_research_results(
+    run_id: str, offset: Offset = 0, limit: Limit = 200, run_store: RunStore = Depends(_run_store)
+) -> dict:
+    total, rows = run_store.read_results_page(run_id, offset, limit)
+    return {"total": total, "results": rows}
+
+
+@router.get("/schedule", response_model=TaxonomyResearcherScheduleConfig)
+def get_schedule(scheduler: TaxonomyResearcherScheduler = Depends(get_taxonomy_researcher_scheduler)) -> TaxonomyResearcherScheduleConfig:
+    return scheduler.load_config()
+
+
+@router.put("/schedule", response_model=TaxonomyResearcherScheduleConfig)
+def update_schedule(
+    config: TaxonomyResearcherScheduleConfig, scheduler: TaxonomyResearcherScheduler = Depends(get_taxonomy_researcher_scheduler)
+) -> TaxonomyResearcherScheduleConfig:
+    """Enable/disable and configure the automatic recurring taxonomy
+    research scan (interval + optional taxonomy_ids scope). Takes effect
+    immediately."""
+    if config.interval_hours < 1:  # checked here, not on the stored model, so an older file holding 0 still loads
+        raise HTTPException(422, "Interval must be at least 1 hour.")
+    scheduler.save_config(config)
+    return config

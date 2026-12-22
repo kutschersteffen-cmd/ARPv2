@@ -1,0 +1,51 @@
+# State-model tests
+
+Each file writes one workflow down as a small model (its steps and its rules) and lets
+[Hypothesis](https://hypothesis.readthedocs.io/en/latest/stateful.html) try many step sequences against the real
+code. After every step the rules are checked. A pass means 60 derandomized sequences of up to 20 steps found no
+break: it is not a proof.
+
+| File | Workflow | Rules |
+|------|----------|-------|
+| `test_batch_runs.py` | batch sub-runs with cancel, and a lost worker whose job is queued again | B1..B7 |
+| `test_review_item.py` | review decision with a second review | R1..R7 |
+| `test_plan_steps.py` | plan steps with a review gate, run as `plan_run` jobs | P1..P7 |
+| `test_vote_recommendation.py` | vote recommendation sign-off and its audit chain | V1..V6 |
+| `test_vote_shadow.py` | vote shadow season: freeze and reopen of a meeting, class of a disagreement | F1..F4 |
+| `test_frameworks.py` | Design Studio framework versions (draft, ratify, new version, delete; scale, indicators, ESMA edits) | FW1..FW8 |
+| `test_schema_draft.py` | a schema draft's status (schema from a document) | SD1, SD2 |
+| `test_run_review_suggestions.py` | stored run review: POST, task finishes, apply or dismiss, 15 minutes pass | RS1..RS4 |
+| `test_framework_overrides.py` | a saved framework run's grade overrides (propose, supersede, ratify by a second person) | FA1..FA4 |
+| `test_screen_rules.py` | Design Studio screen rules (draft, ratify, delete) | SR1..SR2 |
+| `test_profile_tests.py` | stored profile test with a lost thread | PT1..PT5 |
+| `test_theme_workspace.py` | Theme Lab workspace save and load (two taxonomies, stale version, saved from loaded or default state) | TW1..TW5 |
+| `test_argus_flow.py` | Argus draft flow: companies, keep or remove, schema, Start that dispatches or dies, delete | AF1..AF6 |
+| `test_policy_versions.py` | house policy versions: save, activate with a second person | PV1..PV3 |
+| `test_argus_projects.py` | an Argus project's `rev`: settings, review rules and schema change in any order | PJ1 |
+| `test_agent_turns.py` | a code or plan agent turn run as an `agent_turn` job, with a sweep | T1, T2 |
+| `test_workbench.py` | a project workbench dry run (two trial runs), the project changing meanwhile, adopt B | W1 |
+| `test_calibration.py` | a project's calibration analyses: start, worker runs or loses the job, time passes, sweep | K1, K2 |
+
+## Run
+
+`cd backend && pytest -q tests/state_models` (needs `ARP_TEST_POSTGRES_DSN`, as the other Postgres tests do).
+The profile in `conftest.py` is fixed, so a run repeats the same sequences.
+`python scripts/state_model_mutants.py` plants one bug at a time in a copy of `backend/` and checks that the rules
+catch it: a rule that catches none is not testing anything. `--only B2` plants only that rule's bugs (what a builder
+runs after adding a rule); the full run is nightly in `mutation.yml`.
+`--stale` names each model whose `COVERS` files changed since its `SYNC` commit: read the change, add a rule for
+any new transition, then set `SYNC` to that commit. The nightly run warns about stale models.
+
+## Add a model
+
+Copy the smallest file (`test_review_item.py`). Give the machine its steps as `@rule` methods and each rule as an
+`@invariant` or an assert right after a step, with a message that starts with the rule id (`"B2: ..."`). Add one
+test function that runs the machine, `COVERS` (the production files it checks) and `SYNC` (the commit you read
+them at), and at least one planted bug per rule to `BUGS` in the script; add the file to the script's `stale()`.
+
+## Read a failure
+
+The test prints `AssertionError: B2: ...`, then the shortest sequence that breaks it, one line per step
+(`state.request_cancel(which=1)`). Replay it by hand. If the code is right and the rule is wrong, fix the rule.
+If the code is wrong and its fix is a separate PR, list the rule in the file's `KNOWN_BROKEN` with the issue URL;
+the fix PR empties the entry.
