@@ -25,7 +25,7 @@ code runs the action.
 
 | Action | What runs | Ends the turn |
 |---|---|---|
-| `read` (capability, args, `then_continue`) | `router.run_read`, unchanged (names, context ids, trust floor, entitlements) | yes, unless `then_continue` or a retryable error |
+| `read` (capability, args, `then_continue`) | `router.run_read`, unchanged (names, context ids, trust floor, entitlements) | yes, unless `then_continue`, an earlier read of the turn (several reads get words) or a retryable error |
 | `answer` (text) | nothing; accepted only after at least one read | yes |
 | `documents`, `plan`, `edit` | the existing Research Desk, plan and Refine helpers, passed in by the API router | yes, first step only |
 | `code` | the code steps below, as an `agent_turn` job | yes, first step only |
@@ -49,9 +49,9 @@ code runs the action.
   running out is `stopped`, `turn limit reached (n)`). `exploration_max_cost_usd` and the 25/50 tool-call limits stay.
   With `max_turns` 1 the exploration now records `turns` and an artifact as multi-turn does today (2 MB artifact cap;
   a result over 256 KB is stored as `{artifact_id, summary}`).
-- **What the model sees of a read.** The result without `provenance`, every top-level list cut to its first 30 items,
-  then the JSON cut to 16,384 bytes with a final line `(cut)`, plus the provenance warnings. All reads of the turn are
-  in the prompt, each with these limits.
+- **What the model sees of a read.** The result without `provenance`, every top-level list cut to its first 30 items
+  (a line in front says how many there are), then the JSON cut to 16,384 bytes with a final line `(cut)`, plus the
+  provenance warnings. All reads of the turn are in the prompt, each with these limits.
 - **Words.** `then_continue` is set when the question needs another read, or asks for a summary, comparison or
   explanation. A question ending `[Output format: Executive Brief]` forces it for any read. Code cannot know that the
   next step will answer, so every step after a `query_votes` or `query_stewardship_brief` read has the vote summary's

@@ -117,12 +117,29 @@ def test_two_reads_are_one_turn_and_a_reopened_chat_shows_both(client, llm, read
         assert (got["result"], got["earlier_reads"], got["narrative"]) == (turn["result"], turn["earlier_reads"], "Both read.")
 
 
+def test_a_second_read_is_followed_by_words(client, llm, reads):
+    llm.steps = [read(more=True), read("query_stewardship"), answer("Both read.")]
+    turn = ask(client)
+    assert (turn["capability"], turn["narrative"], len(llm.calls)) == ("query_stewardship", "Both read.", 3)
+    llm.calls.clear()
+    llm.steps = [read(more=True), read("query_stewardship")]  # it never answers: the reads stand at the step limit
+    turn = ask(client)
+    assert (turn["status"], turn["narrative"], len(turn["earlier_reads"]), len(llm.calls)) == ("done", None, 3, 4)
+
+
 def test_numbers_are_checked_against_every_read_of_the_turn(client, llm, reads):  # AC-10, AC-37
     llm.steps = [read(more=True), answer("Emissions were 12345.")]
     assert ask(client)["narrative_unverified"] == [12345.0]
     llm.calls.clear()
     llm.steps = [read(more=True), read("query_stewardship", more=True), answer("Scope 1 was 3 and RWE AG is engaged.")]
     assert ask(client)["narrative_unverified"] == []
+
+
+def test_after_a_theme_the_model_is_told_to_filter_holdings_by_its_companies(client, llm, reads):
+    reads.outcomes["query_themes"] = {"status": "done", "result": {"exposures": []}}
+    llm.steps = [read("query_themes", more=True), read(more=True), answer("Done.")]
+    ask(client)
+    assert ["pass their ids in filters.company_id" in prompt for _, prompt in llm.calls] == [False, True, False]
 
 
 def test_a_wrongly_called_read_goes_back_to_the_model_once(client, llm, reads):  # AC-11, AC-12
@@ -224,6 +241,7 @@ def test_the_models_view_of_a_read_is_cut(client, llm, reads):  # AC-43
     ask(client)
     prompt = llm.calls[1][1]
     assert prompt.count('"n":') == loop.SHOWN_ITEMS and '"provenance"' not in prompt and "Partial data." in prompt
+    assert "Only the first 30 of 100 rows are shown." in prompt
     shown = loop.shown({"rows": [{"text": "x" * 1000}] * 40})
     assert shown.split("\nWarnings:")[0].endswith("\n(cut)") and len(shown.encode()) < loop.SHOWN_BYTES + 100
 
@@ -258,7 +276,7 @@ def test_a_turn_stores_the_earlier_reads_in_its_body(client, llm, reads, pg):
     from arp.db.agent_models import AgentTurnModel
     from arp.db.engine import get_engine
 
-    llm.steps = [read(more=True), read("query_stewardship"), ]
+    llm.steps = [read(more=True), read("query_stewardship"), answer("Both read.")]
     turn = ask(client)
     with Session(get_engine(pg)) as s:
         body = s.scalars(select(AgentTurnModel.body).where(AgentTurnModel.turn_id == turn["turn_id"])).one()

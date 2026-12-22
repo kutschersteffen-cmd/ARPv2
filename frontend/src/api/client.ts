@@ -11,6 +11,7 @@ import type { OntologyActionReceipt } from "../lib/inbox";
 import type {
   AgentSkill,
   AgentTurn,
+  EarlierRead,
   TurnThread,
   ArgusDraft,
   ArgusFlow,
@@ -23,15 +24,8 @@ import type {
   ItemAssist,
   ItemPassages,
   RunWalkthrough,
-  RunLogEvent,
-  FlowProgress,
-  RunReview,
   RunReviewSuggestions,
   ReviewSuggestion,
-  Ledger,
-  LedgerSource,
-  LedgerCompany,
-  LedgerGrid,
   CompanyRating,
   WorkbenchResponse,
   InteractionType,
@@ -63,7 +57,6 @@ import type {
   PortfolioGroup,
   ProgrammeList,
   ProgrammeDetail,
-  SelectionList,
   WorkProgramme,
   Worklist,
 } from "../types";
@@ -126,8 +119,6 @@ import type {
 
 export const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:8000";
 
-export type GridQuery = { year: number | null; fields: string[] | null };
-
 function buildQuery(params: Record<string, string | string[] | undefined | null>): string {
   const usp = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -142,13 +133,15 @@ function buildQuery(params: Record<string, string | string[] | undefined | null>
   return qs ? `?${qs}` : "";
 }
 
-// the field list keeps its commas readable (`fields=capex,coal`)
-const gridQuery = (q: GridQuery) => buildQuery({ year: q.year === null ? null : String(q.year), fields: q.fields?.join(",") }).replaceAll("%2C", ",");
+/** A report the release check refused (409): the figures that do not match the data. */
+export type ReportMiss = { where: string; text: string; expected: string; reason: string };
 
-async function errorFor(res: Response): Promise<Error> {
+async function errorFor(res: Response): Promise<Error & { misses?: ReportMiss[] }> {
   let detail = res.statusText;
+  let misses: ReportMiss[] | undefined;
   try {
     const body = await res.json();
+    if (Array.isArray(body.misses)) misses = body.misses;
     detail = Array.isArray(body.detail)
       ? formatValidationErrors(body.detail)
       : typeof body.detail === "string"
@@ -157,7 +150,7 @@ async function errorFor(res: Response): Promise<Error> {
   } catch {
     /* ignore parse failure */
   }
-  return new Error(`${res.status}: ${plainDetail(detail)}`);
+  return Object.assign(new Error(`${res.status}: ${plainDetail(detail)}`), { misses });
 }
 
 /** fetch with the bearer token; a 401 drops the token, any non-2xx throws. */
@@ -276,6 +269,7 @@ export const api = {
     body: Omit<S["AgentTurnRequest"], "trust_floor"> & { max_turns?: number | null; thinking_level?: "minimal" | "low" | "medium" | "high" | null },
     handlers?: {
       onStatus?: (ev: { stage: string; label: string; route?: string; capability?: string | null; turn_id?: string }) => void;
+      onRead?: (read: EarlierRead) => void;
       onDelta?: (text: string) => void;
     },
   ): Promise<AgentTurn> => {
@@ -302,6 +296,8 @@ export const api = {
       if (evName === "status") {
         if (typeof payload.turn_id === "string") queuedTurnId = payload.turn_id;
         handlers?.onStatus?.(payload as { stage: string; label: string; route?: string; capability?: string | null; turn_id?: string });
+      } else if (evName === "read") {
+        handlers?.onRead?.(payload as unknown as EarlierRead);
       } else if (evName === "delta" && typeof payload.text === "string") {
         handlers?.onDelta?.(payload.text);
       } else if (evName === "error") {
@@ -832,7 +828,6 @@ export const api = {
     return request<ArgusFlow>(`/api/argus/flows/${encodeURIComponent(flowId)}/documents/upload`, { method: "POST", headers: {}, body: form });
   },
   startArgusFlow: (flowId: string) => request<ArgusFlow>(`/api/argus/flows/${encodeURIComponent(flowId)}/start`, { method: "POST" }),
-  getRunReview: (runId: string) => request<RunReview>(`/api/argus/runs/${encodeURIComponent(runId)}/review`),
   getRunReviewSuggestions: (runId: string) => request<RunReviewSuggestions>(`/api/runs/${encodeURIComponent(runId)}/review-suggestions`),
   startRunReviewSuggestions: (runId: string) => request<RunReviewSuggestions>(`/api/runs/${encodeURIComponent(runId)}/review-suggestions`, { method: "POST" }),
   setReviewSuggestionState: (runId: string, id: string, state: "applied" | "dismissed") =>
@@ -840,19 +835,7 @@ export const api = {
   /** The request behind a suggestion's button, exactly as the server built it. */
   sendSuggestionAction: (action: ReviewSuggestion["action"]) =>
     request<unknown>(action.path, { method: action.method, body: action.body ? JSON.stringify(action.body) : undefined }),
-  startRunReview: (runId: string) => request<RunReview>(`/api/argus/runs/${encodeURIComponent(runId)}/review`, { method: "POST" }),
-  getArgusLedger: (companyId: string) => request<Ledger>(`/api/argus/ledger/${encodeURIComponent(companyId)}`),
-  getLedgerSource: (companyId: string, fieldId: string, year: string) =>
-    request<LedgerSource>(`/api/argus/ledger/${encodeURIComponent(companyId)}/source?field_id=${encodeURIComponent(fieldId)}&year=${encodeURIComponent(year)}`),
   getRatingsByCompany: (issuerRef: string) => request<CompanyRating[]>(`/api/ratings/by-company/${encodeURIComponent(issuerRef)}`),
-  getLedgerGrid: (q: GridQuery) => request<LedgerGrid>(`/api/argus/ledger-grid${gridQuery(q)}`),
-  ledgerGridCsvPath: (q: GridQuery) => `/api/argus/ledger-grid.csv${gridQuery(q)}`,
-  searchArgusLedger: (q: string) => request<LedgerCompany[]>(`/api/argus/ledger?q=${encodeURIComponent(q)}`),
-  getFlowLog: (flowId: string, after: number) =>
-    request<{ events: RunLogEvent[]; next: number }>(`/api/argus/flows/${encodeURIComponent(flowId)}/log?after=${after}`),
-  getFlowProgress: (flowId: string) => request<FlowProgress>(`/api/argus/flows/${encodeURIComponent(flowId)}/progress`),
-  retryFlowCompany: (flowId: string, companyId: string) =>
-    request<FlowProgress>(`/api/argus/flows/${encodeURIComponent(flowId)}/companies/${encodeURIComponent(companyId)}/retry`, { method: "POST" }),
   decideFlowFiles: (flowId: string, body: { keys?: string[]; state?: "kept" | "removed"; all_that_pass?: boolean; all?: boolean }) =>
     request<ArgusFlow>(`/api/argus/flows/${encodeURIComponent(flowId)}/files`, { method: "POST", body: JSON.stringify(body) }),
   addFlowCompanies: (flowId: string, body: { universe_path?: string; company?: { name: string; ticker?: string; isin?: string; lei?: string; cik?: string } }) =>
@@ -1051,7 +1034,6 @@ export const api = {
     }),
   // The stewardship workbench (spec stewardship-priority-worklist)
   getWorklist: (scope: string) => request<Worklist>(`/api/stewardship/worklist${buildQuery({ scope })}`),
-  getSelection: (scope: string, cycle?: string) => request<SelectionList>(`/api/stewardship/selection${buildQuery({ scope, cycle })}`),
   listProgrammes: () => request<ProgrammeList>("/api/stewardship/programmes"),
   createProgramme: (name: string) => request<WorkProgramme>("/api/stewardship/programmes", jsonBody("POST", { name })),
   addProgrammeMembers: (programmeId: string, add: string[]) =>
