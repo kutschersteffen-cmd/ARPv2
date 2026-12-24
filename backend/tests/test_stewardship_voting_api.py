@@ -20,7 +20,7 @@ DSN = os.environ.get("ARP_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="ARP_TEST_POSTGRES_DSN not set -- opt-in Postgres integration test")
 
 CU1 = "c1c1c1c1-0000-4000-8000-000000000001"
-ROLES = {"analyst1": "analyst", "approver1": "approver", "approver2": "approver", "viewer1": "viewer"}
+ROLES = {"analyst1": "analyst", "approver1": "approver", "approver2": "approver", "viewer1": "viewer", "dev": "approver"}
 BASE = "/api/stewardship/voting"
 ITEMS = [  # (n, description, categories, proponent, management)
     (1, "Elect Director Anna Berg", ["DIRECTOR ELECTIONS"], "issuer", "for"),
@@ -105,7 +105,7 @@ def _as(user: str) -> TestClient:
     from arp.api.auth import authorize, current_user
     from arp.api.main import app
 
-    principal = Principal(user_id=user, name=user, role=ROLES[user])
+    principal = Principal(user_id=user, name=user, role=ROLES[user], approves_own=user == "dev")
     app.dependency_overrides[current_user] = lambda: principal
     app.dependency_overrides[authorize] = lambda: principal
     return TestClient(app)
@@ -328,6 +328,15 @@ def test_override_flow_and_four_eyes(db, evaluated):  # AC-18a, AC-118, AC-19a, 
     assert back.status_code == 409
 
 
+def test_the_dev_sign_in_approves_its_own_votes_and_policies(db, evaluated):
+    for action, status in (("reject-override", "evaluated"), ("approve", "approved")):
+        assert act("dev", 1, "override", direction="for", reason="x" * 25).status_code == 200
+        assert act("dev", 1, action).json()["status"] == status
+    content = _as("dev").get("/api/stewardship/policies/priority_weights").json()["active"]
+    assert _as("dev").post("/api/stewardship/policies/priority_weights/versions", json={"content": content}).json() == {"version": 1}
+    assert _as("dev").post("/api/stewardship/policies/priority_weights/activate", json={"version": 1}).status_code == 200
+
+
 def test_reject_override_restores_the_policy_direction(db, evaluated):  # AC-119
     act("analyst1", 6, "override", direction="against", reason="x" * 25)
     r = act("approver1", 6, "reject-override")
@@ -448,9 +457,10 @@ def test_load_demo_is_idempotent_and_grounds_quotes(db, tmp_path):
         conn.execute(text("INSERT INTO vote_meetings (meeting_id, source, isin, meeting_date) VALUES ('OWN', 'vds', 'US0000000001', '2025-05-14T00:00:00+00')"))
     folder = demo_dir(tmp_path)
     dsn = db.url.render_as_string(hide_password=False)
-    assert load_demo(folder, dsn) == {"documents": 1, "facts": 2}  # our own votes on the same meeting are no second candidate
+    assert load_demo(folder, dsn) == {"documents": 1, "facts": 2}  # on our own meeting, not on the other source's
     assert load_demo(folder, dsn) == {"documents": 0, "facts": 0}
-    facts = {f["fact_key"]: f for f in _as("viewer1").get(f"{BASE}/meetings/M1").json()["facts"]}
+    facts = {f["fact_key"]: f for f in _as("viewer1").get(f"{BASE}/meetings/OWN").json()["facts"]}
+    assert _as("viewer1").get(f"{BASE}/meetings/M1").json()["facts"] == []
     assert (facts["attendance_pct"]["grounded"], facts["mandates"]["grounded"]) == (True, False)
     assert (facts["attendance_pct"]["source"], facts["attendance_pct"]["created_by"], facts["attendance_pct"]["page"]) == ("demo", "system", 3)
     doc = _as("viewer1").get(f"{BASE}/documents/{facts['attendance_pct']['document_id']}").json()
@@ -482,7 +492,7 @@ def test_load_demo_names_the_meeting_it_cannot_find(db, tmp_path):
     with db.begin() as conn:
         conn.execute(text("DELETE FROM vote_meetings WHERE meeting_id = 'M2'"))
     r = runner.invoke(cli.app, ["voting", "load-demo", str(folder)])
-    assert (r.exit_code, r.output.strip()) == (0, "documents 1, facts 2 created")
+    assert (r.exit_code, r.output.strip()) == (0, "documents 1, facts 2 created\nExample policies skipped: the active guidelines have no rules")  # AC-39a: load-demo also adds the examples
 
 
 def test_load_demo_reports_a_bad_fact_and_a_missing_field(db, tmp_path):
@@ -661,6 +671,12 @@ def test_rules_need_a_finished_backtest_to_be_activated(db):  # AC-37
     assert _as("approver1").post(VERSIONS, json={"content": voting_rules.starter()}).json() == {"version": 1}
     refused = _as("approver2").post(ACTIVATE, json={"version": 1})
     assert (refused.status_code, refused.json()["detail"]) == (422, "Rules need a finished backtest without conflicts")
+    dsn = os.environ["ARP_POSTGRES_DSN"]
+    waiting = voting_backtest.create(dsn, {"version": 1}, "approver1")
+    refused = _as("approver2").post(ACTIVATE, json={"version": 1})
+    assert (refused.status_code, refused.json()["detail"]) == (422, voting_backtest.STILL_RUNNING)
+    voting_backtest.fail(dsn, waiting, "stopped")
+    assert _as("approver2").post(ACTIVATE, json={"version": 1}).json()["detail"] == voting_backtest.NOT_FINISHED
     assert backtest({"version": 1, "baseline_version": None, "seasons": [2031]})["total"]["items"] == 0  # no item: not enough
     assert _as("approver2").post(ACTIVATE, json={"version": 1}).status_code == 422
     done = backtest()

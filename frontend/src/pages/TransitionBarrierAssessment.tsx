@@ -1,16 +1,28 @@
 import { ScreenHead } from "../components/ScreenHead";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { RunProgress } from "../components/RunProgress";
-import { RATING_CLASS, REFRESH_OFF_NOTE, cellHash, errorDetail } from "../lib/barrier";
+import { RATING_CLASS, RATING_LABEL, RATING_WORD, REFRESH_OFF_NOTE, cellHash, errorDetail } from "../lib/barrier";
 import { useRunOutcome } from "../lib/poll";
-import { CLIMATE_FRAMEWORK, useFrameworkChoice } from "../lib/frameworkAssess";
-import type { Barriers } from "../lib/frameworkBarriers";
 import { BarrierCellDetail } from "./BarrierCellDetail";
-import { FrameworkBarriers } from "./transition/FrameworkBarriers";
-import { FrameworkSwitch } from "./transition/FrameworkSwitch";
-import type { BarrierCriterionDetail, BarrierRating, BarrierRefreshCoverage } from "../types";
+import type { BarrierCriterionDetail, BarrierMatrix, BarrierRating } from "../types";
+import "../styles/barriersPlans.css";
+import { Icon } from "../components/Icon";
+import { LoadError } from "../components/LoadError";
+
+type Pillar = BarrierMatrix["criteria"][number]["category"];
+const PILLARS: Pillar[] = ["Technology", "Regulation", "Demand & Economics"];
+const RATINGS: BarrierRating[] = ["H", "M", "L"];
+type Access = BarrierCriterionDetail["sources"][number]["access_pattern"];
+const ACCESS: Record<Access, string> = {
+  periodic_pdf_report: "Periodic report (PDF)",
+  government_agency_publication: "Government publication",
+  legal_regulatory_text: "Law or regulation",
+  industry_tracker_database: "Industry tracker",
+  company_disclosure: "Company disclosure",
+  structured_api_or_dashboard: "Data service or dashboard",
+};
 
 function CriterionDetail({ detail, refreshEnabled, onClose }: {
   detail: BarrierCriterionDetail; refreshEnabled: boolean; onClose: () => void;
@@ -19,11 +31,11 @@ function CriterionDetail({ detail, refreshEnabled, onClose }: {
   const [derived, setDerived] = useState<{ runId: string } | { error: string } | null>(null);
   const outcome = useRunOutcome(derived && "runId" in derived ? derived.runId : null);
   const heading = useRef<HTMLHeadingElement>(null);
-  // it opens below the 35-row table: bring it into view, or the click looks like it did nothing
+  // it opens below the table: bring it into view, or the click looks like it did nothing
   useEffect(() => {
     heading.current?.scrollIntoView({ block: "center" });
     heading.current?.focus({ preventScroll: true });
-  }, [criterion.code]);
+  }, []);
   async function deriveAll() {
     setDerived(null);
     try {
@@ -83,10 +95,10 @@ function CriterionDetail({ detail, refreshEnabled, onClose }: {
       <div className="table-wrap">
         <table className="data-table">
           <tbody>
-            {(["H", "M", "L"] as BarrierRating[]).map((r) => (
+            {RATINGS.map((r) => (
               <tr key={r}>
                 <td>
-                  <span className={RATING_CLASS[r]}>{r}</span>
+                  <span className={RATING_CLASS[r]}>{RATING_WORD[r]}</span>
                 </td>
                 <td>{criterion.rating_rubric[r]}</td>
               </tr>
@@ -146,12 +158,12 @@ function CriterionDetail({ detail, refreshEnabled, onClose }: {
 
       <div className="section-heading">
         <h3>Ratings by region</h3>
-        <button type="button" className="secondary" disabled={outcome === "working"} onClick={() => void deriveAll()} aria-describedby={refreshEnabled ? undefined : "refresh-off-all"}>
+        <button type="button" className="secondary" disabled={outcome === "working"} aria-busy={outcome === "working"} onClick={() => void deriveAll()} aria-describedby={refreshEnabled ? undefined : "refresh-off-all"}>
           Derive all regions
         </button>
       </div>
       {!refreshEnabled && <p className="muted" id="refresh-off-all">{REFRESH_OFF_NOTE}</p>}
-      {derived && "runId" in derived && outcome === "working" && <p role="status">Deriving the regions… <span className="mono">{derived.runId}</span></p>}
+      {derived && "runId" in derived && outcome === "working" && <p className="loading" role="status">Deriving the regions… <span className="mono">{derived.runId}</span></p>}
       {derived && "runId" in derived && outcome === "finished" && (
         <p role="status">
           Derivation <span className="mono">{derived.runId}</span> finished. <a href={`#/review/transition_barrier_derivation/${encodeURIComponent(derived.runId)}`}>Review the results</a>
@@ -177,7 +189,7 @@ function CriterionDetail({ detail, refreshEnabled, onClose }: {
                   <a href={cellHash(s.code, s.region)}>{s.region}</a>
                 </td>
                 <td>
-                  <span className={RATING_CLASS[s.rating]}>{s.rating}</span>
+                  <span className={RATING_CLASS[s.rating]}>{RATING_WORD[s.rating]}</span>
                 </td>
                 <td>{s.confidence}</td>
                 <td>{s.evidence}</td>
@@ -213,7 +225,7 @@ function CriterionDetail({ detail, refreshEnabled, onClose }: {
                   )}
                 </td>
                 <td>{s.publisher}</td>
-                <td>{s.access_pattern}</td>
+                <td>{ACCESS[s.access_pattern]}</td>
                 <td>{s.refresh_cadence}</td>
                 <td>{s.locator}</td>
               </tr>
@@ -225,47 +237,144 @@ function CriterionDetail({ detail, refreshEnabled, onClose }: {
   );
 }
 
-/** The framework's own criteria by pillar. Climate transition also keeps the older detail card (with its derive
- * button) of a bundled criterion and the legal-source re-check. */
+/** The open criterion. Picking another one keeps this one in place until the answer is there; closing forgets it. */
+function OpenCriterion({ code, refreshEnabled, onClose }: { code: string; refreshEnabled: boolean; onClose: () => void }) {
+  const detail = useQuery({ queryKey: ["barrier-criterion", code], queryFn: () => api.getBarrierCriterionDetail(code), placeholderData: keepPreviousData });
+  return (
+    <>
+      {detail.isError && <LoadError what="The criterion" error={detail.error} />}
+      {detail.data && <CriterionDetail key={detail.data.criterion.code} detail={detail.data} refreshEnabled={refreshEnabled} onClose={onClose} />}
+    </>
+  );
+}
+
+/** Every criterion's rating in each region, by pillar; a code opens the criterion below, a rating opens its cell page. */
 function BarrierMatrixPage() {
-  const { frameworks, chosen, select } = useFrameworkChoice();
-  const climate = chosen === CLIMATE_FRAMEWORK;
-  const [detail, setDetail] = useState<BarrierCriterionDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const legacy = useQuery({ queryKey: ["barrier-matrix-legacy"], queryFn: api.getBarrierMatrix, enabled: climate });
-  const sectors = (view: Barriers) => (climate ? [...new Set(view.criteria.map((c) => c.sector))].sort() : frameworks.find((f) => f.framework_id === chosen)?.sectors ?? []);
-
-  async function openCriterion(code: string) {
-    try {
-      setDetail(await api.getBarrierCriterionDetail(code));
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
+  const matrix = useQuery({ queryKey: ["barrier-matrix"], queryFn: api.getBarrierMatrix });
+  const staleness = useQuery({ queryKey: ["barrier-staleness"], queryFn: api.getBarrierStaleness });
+  const [code, setCode] = useState<string | null>(null);
+  const m = matrix.data;
   return (
     <div className="page scr-page ds-page">
-      <ScreenHead reportTitle
-        crumbs={[["Barriers"]]}
-        title="Barriers"
-        lead={<>What blocks a company from carrying out its plan, by pillar and region. <strong>Supports means the barrier is low</strong>: the transition is more feasible there.</>}
+      <ScreenHead
+        reportTitle
+        title="Transition Barriers"
+        lead={m && <>
+          How feasible decarbonisation is for {m.sectors.length} hard-to-abate sectors in {m.regions.length} regions, by {m.criteria.length} criteria.{" "}
+          <strong>High means few barriers</strong>, so the transition is more feasible.
+        </>}
       />
-      <FrameworkSwitch frameworks={frameworks} chosen={chosen} onSelect={(id) => { setDetail(null); select(id); }} />
-      {error && <p className="error-text" role="alert">{error}</p>}
-      <FrameworkBarriers frameworkId={chosen} sectors={sectors} onOpenBundled={climate ? openCriterion : undefined} />
-      {climate && detail && <CriterionDetail detail={detail} refreshEnabled={legacy.data?.refresh_enabled ?? false} onClose={() => setDetail(null)} />}
-      {climate && <SourceRefresh />}
+      {matrix.isPending && <p className="muted loading" role="status">Loading…</p>}
+      {matrix.isError && <LoadError what="The barriers" error={matrix.error} />}
+      {m && (
+        <>
+          <div className="stat-tile-grid">
+            <Tile value={m.distribution.overall.H} label="High feasibility" />
+            <Tile value={m.distribution.overall.M} label="Moderate" />
+            <Tile value={m.distribution.overall.L} label="Low feasibility" />
+            <Tile value={staleness.data?.stale ?? "—"} label={staleness.data ? `Stale (over ${staleness.data.threshold_days} days)` : "Stale"} />
+          </div>
+          <RatingsByRegion matrix={m} />
+          <Matrix matrix={m} onOpen={setCode} />
+          {code && <OpenCriterion code={code} refreshEnabled={m.refresh_enabled} onClose={() => setCode(null)} />}
+          <SourceRefresh />
+        </>
+      )}
     </div>
   );
 }
 
+function Tile({ value, label }: { value: number | string; label: string }) {
+  return (
+    <div className="stat-tile">
+      <span className="stat-value">{value}</span>
+      <span className="stat-label">{label}</span>
+    </div>
+  );
+}
+
+/** One H/M/L bar per region in the matrix's own colours, in HTML so the labels stay body-sized at any width. */
+function RatingsByRegion({ matrix }: { matrix: BarrierMatrix }) {
+  return (
+    <section className="card">
+      <h2>Ratings by region</h2>
+      <ul className="tb-dist">
+        {matrix.regions.map((region) => {
+          const parts = RATINGS.map((r) => ({ r, n: matrix.distribution[region]?.[r] ?? 0 }));
+          return (
+            <li key={region}>
+              <span>{region}</span>
+              <span className="tb-dist-bar" role="img" aria-label={`${region}: ${parts.map((p) => `${p.n} ${RATING_WORD[p.r].toLowerCase()}`).join(", ")}`}>
+                {parts.filter((p) => p.n > 0).map((p) => (
+                  <span key={p.r} className={`tb-dist-seg ${RATING_CLASS[p.r]}`} style={{ flexGrow: p.n }}>{RATING_WORD[p.r]} {p.n}</span>
+                ))}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function Matrix({ matrix, onOpen }: { matrix: BarrierMatrix; onOpen: (code: string) => void }) {
+  const [pillar, setPillar] = useState<Pillar | "all">("all");
+  const rows = matrix.criteria.filter((c) => pillar === "all" || c.category === pillar);
+  return (
+    <section className="card">
+      <div className="section-heading">
+        <h2>The matrix</h2>
+        <label className="ti-check">
+          Pillar
+          <select value={pillar} onChange={(e) => setPillar(e.target.value as Pillar | "all")}>
+            <option value="all">All pillars</option>
+            {PILLARS.map((p) => <option key={p}>{p}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="table-wrap scroll-box tb-matrix-box">
+        <table className="data-table tb-matrix">
+          <thead>
+            <tr>
+              <th>Criterion</th>
+              {matrix.regions.map((r) => <th key={r}>{r}</th>)}
+              <th>Sector</th>
+              <th>Pillar</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((c) => (
+              <tr key={c.code}>
+                <td><button type="button" className="link-button" title={c.code} onClick={() => onOpen(c.code)}>{c.criterion}</button></td>
+                {matrix.regions.map((r) => <RatingCell key={r} code={c.code} region={r} cell={matrix.cells[c.code]?.[r]} />)}
+                <td>{c.sector}</td>
+                <td>{c.category}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function RatingCell({ code, region, cell }: { code: string; region: string; cell: BarrierMatrix["cells"][string][string] | undefined }) {
+  if (!cell) return <td className="muted">—</td>;
+  const title = `${RATING_LABEL[cell.rating]}, confidence ${cell.confidence}${cell.stale ? `, stale: last verified ${cell.last_verified}` : ""}`;
+  return (
+    <td>
+      <a href={cellHash(code, region)} title={title} aria-label={`${code}, ${region}: ${title}`}>
+        <span className={RATING_CLASS[cell.rating]}>{RATING_WORD[cell.rating]}</span>
+        {cell.stale && <span className="badge badge-neutral">stale</span>}
+      </a>
+    </td>
+  );
+}
+
 function SourceRefresh() {
-  const [coverage, setCoverage] = useState<BarrierRefreshCoverage | null>(null);
+  const { data: coverage, error: coverageError } = useQuery({ queryKey: ["barrier-refresh-coverage"], queryFn: api.getBarrierRefreshCoverage });
   const [refreshRunId, setRefreshRunId] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  useEffect(() => {
-    api.getBarrierRefreshCoverage().then(setCoverage).catch((e) => setRefreshError(String(e)));
-  }, []);
 
   async function startRefresh() {
     setRefreshError(null);
@@ -274,7 +383,7 @@ function SourceRefresh() {
       setRefreshRunId(run_id);
     } catch (e) {
       // 409 when ARP_TRANSITION_BARRIER_REFRESH_ENABLED is off -- the common case.
-      setRefreshError(String(e));
+      setRefreshError(errorDetail(e as Error));
     }
   }
 
@@ -282,7 +391,7 @@ function SourceRefresh() {
     <div className="card">
       <div className="section-heading">
         <h2>Source refresh</h2>
-        <button type="button" onClick={startRefresh}>
+        <button type="button" onClick={startRefresh}><Icon name="Refresh" />
           Re-check legal sources
         </button>
       </div>
@@ -296,7 +405,7 @@ function SourceRefresh() {
         A refresh never rewrites a rating. Anything that looks like a rating change is queued for human review; only
         evidence text and the last-verified date may ever be refreshed automatically.
       </p>
-      {refreshError && <p className="error-text" role="alert">{refreshError}</p>}
+      {(refreshError ?? coverageError) && <p className="error-text" role="alert">{refreshError ?? errorDetail(coverageError!)}</p>}
       {refreshRunId && <RunProgress runId={refreshRunId} runType="transition_barrier_refresh" />}
     </div>
   );

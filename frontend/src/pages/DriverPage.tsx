@@ -7,12 +7,14 @@ import { readThemeGraph } from "../lib/useThemeGraph";
 import { Field } from "../components/DriverField";
 import { RdLabHead } from "../components/RdLabHead";
 import { exposureShareText } from "../features/data_hub/companies/ledgerFormat";
-import { BANDS, DIRECTIONS, MECHANISMS, NODE_KINDS, SCHEMES, throughText, versionText } from "../lib/drivers";
+import { BANDS, DIRECTIONS, MECHANISMS, NODE_KINDS, SCHEMES, stageText, throughText, versionText } from "../lib/drivers";
 import { useMe } from "../lib/reviewer";
 import { errorDetail } from "../lib/themeLayers";
 import { graphUrl } from "../lib/themeGraphView";
-import type { Me } from "../lib/reviewKeys";
+import { needsOther, type Me } from "../lib/reviewKeys";
 import type { S } from "../types";
+import { Icon } from "../components/Icon";
+import { LoadError } from "../components/LoadError";
 
 type Link = S["DriverLink"];
 type Evidence = Record<string, unknown>;
@@ -40,10 +42,10 @@ export function DriverPage({ driverId }: { driverId: string }) {
   const d = detail.data;
   return (
     <div className="page scr-page drv-page">
-      <RdLabHead title={d?.title ?? "Driver"} parents={[["Drivers", "#/drivers"]]}
-        purpose={d ? [d.kind, d.jurisdiction, d.stage, d.stage_date].filter(Boolean).join(" · ") : "Loading the driver…"} />
-      {detail.isPending && <p className="muted" role="status">Loading the driver…</p>}
-      {detail.isError && <p className="error-text" role="alert">The driver could not be loaded: {errorDetail(detail.error)}</p>}
+      <RdLabHead title={d?.title ?? "Driver"}
+        purpose={d ? [d.kind, d.jurisdiction, stageText(d.stage), d.stage_date].filter(Boolean).join(" · ") : "Loading the driver…"} />
+      {detail.isPending && <p className="muted loading" role="status">Loading the driver…</p>}
+      {detail.isError && <LoadError what="The driver" error={detail.error} />}
       {d && (
         <>
           {d.summary && <p className="drv-summary">{d.summary}</p>}
@@ -58,7 +60,7 @@ export function DriverPage({ driverId }: { driverId: string }) {
 
 const targetCell = (l: Link) =>
   l.target === "node"
-    ? <div className="drv-target"><a href={graphUrl(l.taxonomy_id ?? "", l.taxonomy_version ?? 0, l.node_id ?? "")}>{l.node_name ?? l.node_id}</a> <span className="muted">{versionText(l.taxonomy_id ?? "", l.taxonomy_version)}</span></div>
+    ? <div className="drv-target"><a href={graphUrl(l.taxonomy_id ?? "", l.taxonomy_version ?? 0)}>{l.node_name ?? l.node_id}</a> <span className="muted">{versionText(l.taxonomy_id ?? "", l.taxonomy_version)}</span></div>
     : <div className="drv-target">{l.scheme} {l.code}{l.code_label ? <> · {l.code_label}</> : null}</div>;
 
 function LinksSection({ driverId, links, me }: { driverId: string; links: Link[]; me: Me | null }) {
@@ -89,7 +91,7 @@ function LinksSection({ driverId, links, me }: { driverId: string; links: Link[]
           </table>
         </div>
       )}
-      {me?.role !== "viewer" && (adding ? <AddLink driverId={driverId} onDone={() => setAdding(false)} /> : <p className="drv-actions"><button type="button" onClick={() => setAdding(true)}>Add link</button></p>)}
+      {me?.role !== "viewer" && (adding ? <AddLink driverId={driverId} onDone={() => setAdding(false)} /> : <p className="drv-actions"><button type="button" onClick={() => setAdding(true)}><Icon name="Add" />Add link</button></p>)}
     </section>
   );
 }
@@ -100,7 +102,7 @@ function Review({ driverId, link, me }: { driverId: string; link: Link; me: Me }
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const own = link.proposed_by === me.user_id;
+  const own = needsOther(me, [link.proposed_by]);
   const decide = useMutation({
     mutationFn: async (decision: "approve" | "reject") =>
       unwrap(await typedApi.POST("/api/drivers/links/review", { body: { link_id: link.link_id, decision, reason: decision === "reject" ? reason.trim() : "" } })),
@@ -117,13 +119,13 @@ function Review({ driverId, link, me }: { driverId: string; link: Link; me: Me }
       {rejecting ? (
         <div className="drv-reason">
           <Field label="Reason"><input type="text" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-          <button type="button" disabled={reason.trim() === "" || decide.isPending} onClick={() => run("reject")}>Confirm reject</button>
+          <button type="button" disabled={reason.trim() === "" || decide.isPending} aria-busy={decide.isPending} onClick={() => run("reject")}><Icon name="Reject" />Confirm reject</button>
           <button type="button" className="secondary" onClick={() => setRejecting(false)}>Cancel</button>
         </div>
       ) : (
         <>
-          <button type="button" disabled={own || decide.isPending} title={title} onClick={() => run("approve")}>Approve</button>
-          <button type="button" className="secondary" disabled={own || decide.isPending} title={title} onClick={() => setRejecting(true)}>Reject</button>
+          <button type="button" disabled={own || decide.isPending} aria-busy={decide.isPending} title={title} onClick={() => run("approve")}><Icon name="Approve" />Approve</button>
+          <button type="button" className="secondary" disabled={own || decide.isPending} title={title} onClick={() => setRejecting(true)}><Icon name="Reject" />Reject</button>
         </>
       )}
       {error && <p className="error-text" role="alert">{error}</p>}
@@ -217,7 +219,7 @@ function AddLink({ driverId, onDone }: { driverId: string; onDone: () => void })
       <Field label="Location"><input name="location" required placeholder="Art. 2" /></Field>
       {error && <p className="error-text drv-wide" role="alert">{error}</p>}
       <p className="drv-actions drv-wide">
-        <button type="submit" disabled={save.isPending}>Save link</button>
+        <button type="submit" disabled={save.isPending} aria-busy={save.isPending}><Icon name="Save" />Save link</button>
         <button type="button" className="secondary" onClick={onDone}>Cancel</button>
       </p>
     </form>
@@ -234,8 +236,8 @@ function ImpactSection({ driverId }: { driverId: string }) {
   return (
     <section className="drv-section">
       <h2>Impact</h2>
-      {impact.isPending && <p className="muted" role="status">Loading the impact…</p>}
-      {impact.isError && <p className="error-text" role="alert">The impact could not be loaded: {errorDetail(impact.error)}</p>}
+      {impact.isPending && <p className="muted loading" role="status">Loading the impact…</p>}
+      {impact.isError && <LoadError what="The impact" error={impact.error} />}
       {data && data.nodes.length === 0 && data.companies.length === 0 && <p className="help-text">No approved links yet.</p>}
       {data && (data.nodes.length > 0 || data.companies.length > 0) && (
         <>
@@ -247,7 +249,7 @@ function ImpactSection({ driverId }: { driverId: string }) {
               <tbody>
                 {data.nodes.map((n) => (
                   <tr key={`${n.taxonomy_id}/${n.taxonomy_version}/${n.node_id}/${n.direction}`}>
-                    <td data-label="Node"><a href={graphUrl(n.taxonomy_id, n.taxonomy_version, n.node_id)}>{n.node_name}</a></td>
+                    <td data-label="Node"><a href={graphUrl(n.taxonomy_id, n.taxonomy_version)}>{n.node_name}</a></td>
                     <td data-label="Theme">{versionText(n.taxonomy_id, n.taxonomy_version)}</td>
                     <td data-label="Step">{n.step}</td><td data-label="Direction">{n.direction}</td><td data-label="Mechanism">{n.mechanism}</td><td data-label="Band">{n.band}</td>
                   </tr>

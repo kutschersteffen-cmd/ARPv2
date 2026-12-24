@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 
 import pytest
 
@@ -623,6 +624,33 @@ async def test_match_company_without_any_document_is_not_a_confident_exclude(tmp
     assert llm.calls == []
 
 
+_SEC = "https://www.sec.gov/Archives/edgar/data/1/2/report.htm"
+_OLD, _RECENT = (date.today() - timedelta(days=700)).isoformat(), (date.today() - timedelta(days=300)).isoformat()
+
+
+@pytest.mark.parametrize(("doc", "read"), [
+    ({"title": "20-F", "source_url": _SEC, "published_at": f"{_OLD}T06:00:00.000Z"}, False),  # left the SEC: its last report is history
+    ({"title": "20-F", "source_url": _SEC, "published_at": f"{_RECENT}T06:00:00.000Z"}, True),
+    ({"title": f"Acme 20-F (period {_OLD})", "source_url": _SEC}, False),  # from the store, when the SEC gives no answer
+    ({"title": f"Acme 20-F (period {_RECENT})", "source_url": _SEC}, True),
+    ({"title": "Report", "published_at": f"{_OLD}T06:00:00.000Z"}, True),  # attached by a person: their choice
+])
+async def test_match_company_leaves_out_a_stale_sec_filing(tmp_path, monkeypatch, fake_llm, doc, read):
+    from arp.research import pipeline
+
+    doc = SourceDocument(company_id="c1", doc_type=DocType.ANNUAL_REPORT_10K, full_text="We make electric vehicles.", **doc)
+    seen = []
+
+    async def match(*_args, documents, **_kwargs):
+        seen.extend(documents)
+        return None, []
+
+    monkeypatch.setattr(pipeline, "match_company_activity", match)
+    await _match_company(CompanyRef(company_id="c1", name="Acme"), _theme()[0],
+                         registry=DocumentSourceRegistry([_FixedDocSource([doc])]), llm=fake_llm({}), settings=_settings(tmp_path))
+    assert seen == ([doc] if read else [])
+
+
 async def test_evidence_selection_runs_off_the_event_loop(tmp_path, fake_llm, monkeypatch):
     """Ranking evidence is CPU-bound and waits on the embedding lock. On the event loop it froze the whole
     API (/api/health included) for minutes while a theme run overlapped another run."""
@@ -643,3 +671,31 @@ async def test_evidence_selection_runs_off_the_event_loop(tmp_path, fake_llm, mo
     await _match_company(CompanyRef(company_id="c1", name="Shoe Co"), theme, registry=DocumentSourceRegistry([_FixedDocSource([doc])]),
                          llm=fake_llm({}), settings=_settings(tmp_path))
     assert ran_on and threading.get_ident() not in ran_on
+
+
+async def test_a_company_whose_only_report_cannot_be_read_fails_with_the_reason(tmp_path, fake_llm, monkeypatch):
+    """It used to end as "no report found", with the reason only in the worker's log."""
+    from arp.ingestion import local_files
+    from arp.ingestion.registry import UnreadableDocument
+    from tests.pdf_fixtures import make_pdf
+
+    def broken(path):
+        raise RuntimeError(f"layout model missing for '{path}'")
+
+    monkeypatch.setattr(local_files, "_extract_pdf_text", broken)
+    folder = tmp_path / "docs" / "c1" / DocType.ANNUAL_REPORT_10K.value
+    folder.mkdir(parents=True)
+    make_pdf(folder / "report.pdf", ["Acme annual report 2025 with a text layer the intake accepts"], n_pages=1)
+    theme, _activity = _theme()
+    registry = DocumentSourceRegistry([local_files.LocalFileDocumentSource(tmp_path / "docs")])
+
+    async def match(company_id):
+        return await _match_company(
+            CompanyRef(company_id=company_id, name="Acme"), theme, registry=registry, llm=fake_llm({}), settings=_settings(tmp_path))
+
+    with pytest.raises(UnreadableDocument, match=r"^No text could be read from report\.pdf \(RuntimeError: layout model missing for 'report\.pdf'\)\.$"):
+        await match("c1")
+    (folder / "empty.pdf").write_bytes(b"")  # refused before the parser
+    with pytest.raises(UnreadableDocument, match=r"^No text could be read from empty\.pdf \(empty\)\. The same goes for 1 more of its files\.$"):
+        await match("c1")
+    assert (await match("c2")).matches[0].evidence_status == "no_documents"  # no file at all: still "no report"

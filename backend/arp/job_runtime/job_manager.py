@@ -121,6 +121,8 @@ class JobManager:
 
     def finish_run(self, run_id: str, error: str | None = None) -> RunManifest:
         def fn(manifest: RunManifest) -> None:
+            if manifest.status == JobStatus.CANCELLED:  # `mark_cancelled` ended it while this call was in flight
+                return
             manifest.batch_wait = None  # nothing is waited on any more, even after a hard kill
             if error:
                 manifest.status = JobStatus.FAILED
@@ -162,12 +164,13 @@ class JobManager:
         return self._update(run_id, lambda m: m.params.update(skipped_slots=m.params.get("skipped_slots", 0) + 1))
 
     def mark_running(self, run_id: str) -> RunManifest:
-        """A (re)start: running again, with the last attempt's error and cancel request cleared."""
+        """A (re)start: running again, with the last attempt's error, cancel request and stop reason cleared."""
 
         def fn(manifest: RunManifest) -> None:
             manifest.status = JobStatus.RUNNING
             manifest.error = None
             manifest.cancel_requested = False
+            manifest.params.pop("stop_reason", None)
             manifest.batch_wait = None  # a hard-killed attempt's wait; a reattach records it afresh
 
         return self._update(run_id, fn)
@@ -199,11 +202,20 @@ class JobManager:
         return started
 
     def stop_for_cost(self, run_id: str) -> RunManifest:
-        """The run spent its profile's cost limit: no new item starts; the ones running finish (as a cancel does)."""
+        """The run spent its profile's cost limit: no new item starts; the ones running finish."""
 
         def fn(manifest: RunManifest) -> None:
             manifest.cancel_requested = True
             manifest.params["stop_reason"] = "Cost limit reached"
+
+        return self._update(run_id, fn)
+
+    def mark_cancelled(self, run_id: str) -> RunManifest:
+        """Someone stopped a run whose result is dropped: it ends now, without waiting for the call in flight."""
+
+        def fn(manifest: RunManifest) -> None:
+            manifest.cancel_requested = True
+            manifest.status = JobStatus.CANCELLED
 
         return self._update(run_id, fn)
 

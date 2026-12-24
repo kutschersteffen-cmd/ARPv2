@@ -1,5 +1,9 @@
 import type { Condition, Guidelines, Leaf, Position, Rule } from "./votes";
 
+/** The views behind a policy: position texts and mandates, rules with their tests, a backtest by season, the What-If Simulator. */
+export const POLICY_VIEWS = ["guidelines", "rules", "seasons", "whatif"] as const;
+export type PolicyView = (typeof POLICY_VIEWS)[number];
+
 /** The positions the engine checks automatically (`CHECK_IDS` in arp/stewardship/voting.py). */
 export const CHECKED = new Set([
   "board.independence", "board.committee_independence", "board.overboarding", "board.attendance", "board.gender_diversity",
@@ -22,6 +26,41 @@ export function withParameters(content: Guidelines, changes: Record<string, Reco
 }
 
 export const actionText = (action: string): string => action.replaceAll("_", " ");
+
+const VOTE_TARGET: Record<string, string> = {
+  overboarded_director: "the director", low_attendance_director: "the director", director_election: "the director", responsible_director: "the responsible director",
+  nomination_committee_chair: "the nomination committee chair", committee_chair_responsible: "the chair of the responsible committee", board_chair: "the board chair",
+  non_independent_nominees: "non-independent nominees", non_independent_committee_members: "non-independent committee members",
+  combined_chair_ceo: "the combined chair and CEO", auditor_ratification: "the auditor", merger_acquisition: "mergers and acquisitions", other: "other items",
+  shareholder_proposal_environmental: "environmental shareholder proposals", shareholder_proposal_social: "social shareholder proposals",
+  shareholder_proposal_governance: "governance shareholder proposals", articles_amendment: "changes to the articles",
+  equity_plan: "the equity plan", remuneration_policy: "the remuneration policy", share_buyback: "share buybacks", related_party_transaction: "related-party transactions",
+  takeover_defence: "takeover defences", capital_structure: "changes to the capital structure", dividend_allocation: "the dividend",
+};
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** How the house votes on a position: `Against the nomination committee chair if a limit is not met`, `Case by case: mergers and acquisitions`. */
+export function voteText(action: string, target: string | null | undefined): string {
+  const how = sentence(actionText(action));
+  const on = target ? `${action === "for" || action === "against" ? "" : ":"} ${VOTE_TARGET[target] ?? target.replaceAll("_", " ")}` : "";
+  return `${how}${on}${action === "against" ? " if a limit is not met" : ""}`;
+}
+
+export type ParameterWords = { description: string; unit?: string | null };
+
+/** One parameter in words, from the catalogue: `Minimum attendance: 75%`. One the catalogue does not know shows its name without underscores. */
+export function parameterText(name: string, value: unknown, known?: ParameterWords): string {
+  const label = known ? known.description.replace(/, e\.g\. .*$/, "") : sentence(name.replace(/_pct$/, "").replaceAll("_", " "));
+  const named = known?.unit ?? (name.endsWith("_pct") ? "%" : "");
+  const unit = label.toLowerCase().includes(named) ? "" : named; // "Months of engagement: 12"
+  const amount = (v: unknown) => (v === null ? "not set" : typeof v === "number" ? `${v}${unit.startsWith("%") || !unit ? "" : " "}${unit}` : String(v).replace(/^score\./, "").replaceAll("_", " "));
+  if (value === true) return label;
+  if (value === false) return `${label}: no`;
+  if (Array.isArray(value)) return `${label}: ${value.map(amount).join(", ")}`;
+  if (value !== null && typeof value === "object") return `${label}: ${Object.entries(value).map(([k, v]) => `${k.replaceAll("_", " ")}${typeof v === "string" ? ":" : ""} ${amount(v)}`).join(", ")}`;
+  return `${label}: ${amount(value)}`;
+}
 
 /** Kinds, roles, levels and operators a rule may name (arp/stewardship/voting_kinds.py, voting_rules_check.py). */
 export const KINDS = [
@@ -54,7 +93,7 @@ export function conditionText(c: Condition | null | undefined): string {
 }
 
 /** The leaves of a condition. */
-function leaves(c: Condition | null | undefined): Leaf[] {
+export function leaves(c: Condition | null | undefined): Leaf[] {
   if (!c) return [];
   return isGroup(c) ? (("all" in c ? c.all : c.any).flatMap(leaves)) : [c];
 }
@@ -69,6 +108,3 @@ export function usedParameters(rules: Rule[]): Set<string> {
 
 /** Positions with a rule that checks them (level house or default). */
 export const checkedByRules = (rules: Rule[]): Set<string> => new Set(rules.filter((r) => r.level === "house" || r.level === "default").map((r) => r.issue_id));
-
-/** Asked before the Rules view is left with changes that are not saved as a version. */
-export const LEAVE = "Leave the Rules view? The changes are not saved as a version.";

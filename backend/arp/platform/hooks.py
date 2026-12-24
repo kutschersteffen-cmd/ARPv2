@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import Awaitable, Callable, Iterable
+from datetime import date
+from typing import Any, NamedTuple
 
 CreateExtractionFn = Callable[..., str]
 ExecuteExtractionFn = Callable[..., Awaitable[str]]
@@ -24,22 +25,9 @@ def get_extraction_runner() -> tuple[CreateExtractionFn, ExecuteExtractionFn]:
     return _extraction_runner
 
 
-TransitionGradeProvider = Callable[[], dict[str, str]]
 PresetProvider = Callable[[], list]
 
-_transition_grade_provider: TransitionGradeProvider | None = None
 _preset_provider: PresetProvider | None = None
-
-
-def register_transition_grade_provider(fn: TransitionGradeProvider) -> None:
-    """Register `fn() -> {issuer_id: grade}`: live ratified transition grades for the stewardship worklist."""
-    global _transition_grade_provider
-    _transition_grade_provider = fn
-
-
-def get_transition_grade_provider() -> TransitionGradeProvider | None:
-    """The registered grade provider, or None before `wire()` (no live grades then)."""
-    return _transition_grade_provider
 
 
 def register_preset_provider(fn: PresetProvider) -> None:
@@ -99,3 +87,66 @@ def register_exposure_sync(fn: ExposureSync) -> None:
 def get_exposure_sync() -> ExposureSync | None:
     """The registered sync, or None before `wire()` (no exposures are stored then)."""
     return _exposure_sync
+
+
+class PortfolioEmissions(NamedTuple):
+    """The financed emissions (Scope 1 + 2) of one portfolio at one snapshot, and what they were computed from."""
+
+    as_of: str
+    tco2e: float
+    per_eur_m: dict[str, float]  # position -> tCO2e per EUR m held
+    simulated: bool
+
+
+PortfolioEmissionsProvider = Callable[[str, "str | None"], dict[str, PortfolioEmissions]]
+
+_portfolio_emissions_provider: PortfolioEmissionsProvider | None = None
+
+
+def register_portfolio_emissions_provider(fn: PortfolioEmissionsProvider) -> None:
+    """Register `fn(dsn, as_of) -> {portfolio_id: PortfolioEmissions}`: the Portfolios figure, for the alert rules."""
+    global _portfolio_emissions_provider
+    _portfolio_emissions_provider = fn
+
+
+def get_portfolio_emissions_provider() -> PortfolioEmissionsProvider:
+    """The registered provider. Raises before `wire()`: an alert rule must not pass over a limit in silence."""
+    if _portfolio_emissions_provider is None:
+        raise RuntimeError("Portfolio emissions provider not registered; call arp.runtime.container.wire() at startup.")
+    return _portfolio_emissions_provider
+
+
+RfpFigures = Callable[[date, bool], Callable[[str, Iterable], list]]
+
+_rfp_figures: RfpFigures | None = None
+
+
+def register_rfp_figures(fn: RfpFigures) -> None:
+    """Register `fn(today, holdings) -> offer(question, used) -> [Figure]`: the StewardIQ figures an RFP answer may use
+    (`holdings`: the person who asks may see holdings)."""
+    global _rfp_figures
+    _rfp_figures = fn
+
+
+def get_rfp_figures() -> RfpFigures | None:
+    """The registered provider, or None before `wire()` (no figures are offered then)."""
+    return _rfp_figures
+
+
+class RfpCaseStudies(NamedTuple):
+    offer: Callable[[str], list]  # question -> the released case studies it may use
+    current: Callable[[list[str]], dict]  # issue ids -> the version of each that is released now
+
+
+_rfp_case_studies: RfpCaseStudies | None = None
+
+
+def register_rfp_case_studies(access: RfpCaseStudies) -> None:
+    """Register the released case studies an RFP answer may use and the lookup of what is released now."""
+    global _rfp_case_studies
+    _rfp_case_studies = access
+
+
+def get_rfp_case_studies() -> RfpCaseStudies | None:
+    """The registered access, or None before `wire()` (no case studies are offered then)."""
+    return _rfp_case_studies

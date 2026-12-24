@@ -1,4 +1,4 @@
-"""An RFP project's answers (spec fast-rfp-and-reports F1, F2, F3): the real auto-fill job (copies by code, the second model's
+"""An RFP project's answers (spec fast-rfp-and-reports F1, F2, F3; rfp-live-figures F5): the real auto-fill job (copies by code, the second model's
 check of similar answers, drafting) on Postgres, with people editing, approving and leaving answers blank in any order,
 also while the second model is checking; and the finding job reading the file in batches that fail, "Read the rest" and
 auto-fill again in any order."""
@@ -6,19 +6,23 @@ auto-fill again in any order."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 from datetime import date
 
 from fastapi import HTTPException
 from hypothesis import settings
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, rule, run_state_machine_as_test
-from sqlalchemy import text
+from hypothesis.stateful import RuleBasedStateMachine, precondition, rule, run_state_machine_as_test
+from sqlalchemy import select, text
 
 from arp.api.auth import Principal
 from arp.api.routers import rfp as router
+from arp.config import get_settings
 from arp.db import models as m
-from arp.db.session import transaction
+from arp.db.json_document_repo import JsonDocumentRepo
+from arp.db.session import require_dsn, transaction
+from arp.domains.stewardiq.case_studies.store import NAMESPACE
 from arp.job_runtime.job_manager import JobManager
 from arp.platform.llm.base import LLMUsage
 from arp.rfp import store
@@ -26,7 +30,7 @@ from arp.rfp.detect import DetectedQuestions, Known, ReportedQuestion
 from arp.rfp.draft import Cited, DraftOut, Entry, FactCheck
 from arp.rfp.locations import Layout
 from arp.rfp.match import SAME, SIMILAR, Match
-from arp.schemas.rfp import RfpAnswerIn, RfpApproveIn
+from arp.schemas.rfp import RfpAnswerIn, RfpApproveIn, RfpApproveUnchangedIn, RfpCaseStudyIn
 from arp.storage.factories import get_run_store
 
 # rule id -> GitHub issue URL of a rule found broken on main; a rule listed here is not asserted.
@@ -246,3 +250,226 @@ class RfpProjectMachine(RuleBasedStateMachine):
 
 def test_rfp_project(pg):
     run_state_machine_as_test(RfpProjectMachine, settings=settings.get_profile("state-models"))
+
+
+def test_a_check_that_fails_leaves_the_flag_and_the_answer(pg):
+    """F2: the second model is down while it checks an answer copied for a similar question: the flag `similar question` stays
+    and so does the answer. The random model reaches this only on some sequences (F2-3 survived in CI), so it is written out."""
+    machine = RfpProjectMachine()
+    before = machine.rows()
+    flagged = [r for r in before if "similar question" in r["flags"]]
+    assert flagged, "the project starts with an answer copied for a similar question"
+    llm = StandIn("error", "none", None, machine.entry_id)
+    asyncio.run(store.autofill(machine.project, llm, llm))
+    after = {r["id"]: r for r in machine.rows()}
+    for row in flagged:
+        assert "similar question" in after[row["id"]]["flags"], "F2: the check failed and the flag `similar question` still went"
+        assert after[row["id"]]["answer"] == row["answer"], "F2: the check failed and the answer changed"
+
+
+FIG = {"kind": "figure", "figure": "engagements", "year": 2026, "label": "Engagements", "value": "3", "of": None, "as_of": "2026-10-21",
+       "simulated": False, "rows": [{"label": "Companies", "value": "2"}]}
+FIG_ANSWER = "We held 3 engagements. Figures as of 21 October 2026."
+CAROL = Principal(user_id="carol", name="carol", role="approver")
+
+
+class FigureAnswerMachine(RuleBasedStateMachine):
+    """F5: an answer with a figure is edited, approved and reopened by three people in any order; the library never changes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        with transaction() as s:
+            s.execute(text("TRUNCATE rfp_questions, rfp_projects, rfp_library_entries RESTART IDENTITY"))
+            s.add(m.RfpLibraryEntry(question="Do you vote?", answer="We vote.", tags=[], written_by="seed", approved_on=date(2026, 6, 10),
+                                    review_by=date(2099, 1, 1), has_figures=False, status="active"))
+            p = m.RfpProject(investor="X", filename="x.xlsx", content_key="k", run_status="done", created_by="alice")
+            s.add(p)
+            s.flush()
+            q = m.RfpQuestion(project_id=p.id, position=0, location="RFP!A2", answer_location="RFP!B2", question="How many engagements?",
+                              answer=FIG_ANSWER, status="drafted", flags=["check figure"], sources=[FIG])
+            s.add(q)
+            s.flush()
+            self.project, self.qid = p.id, q.id
+        self.library = self.entries()
+
+    def entries(self) -> list[tuple]:
+        with transaction() as s:
+            return [(e.id, e.question, e.answer, e.status, e.approved_on, e.review_by, e.owner, e.source_project_id)
+                    for e in s.scalars(select(m.RfpLibraryEntry).order_by(m.RfpLibraryEntry.id))]
+
+    def after(self, action) -> None:
+        with contextlib.suppress(HTTPException):  # refused: nothing changed
+            action()
+        assert self.entries() == self.library, "F5: an answer with a figure changed the library"
+
+    @rule(text=st.sampled_from([FIG_ANSWER, "Our own words."]), who=st.sampled_from([ALICE, BOB, CAROL]))
+    def edit_it(self, text, who):
+        self.after(lambda: router.edit_answer(self.project, self.qid, RfpAnswerIn(answer=text), user=who))
+
+    @rule(who=st.sampled_from([BOB, CAROL]))
+    def approve_it(self, who):
+        with transaction() as s:
+            flags = list(s.get(m.RfpQuestion, self.qid).flags)
+        self.after(lambda: router.approve(self.project, self.qid, RfpApproveIn(confirmed_flags=flags), user=who))
+
+    @rule()
+    def reopen_it(self):
+        """`Reopen` on the page saves the answer as it is."""
+        with transaction() as s:
+            answer = s.get(m.RfpQuestion, self.qid).answer
+        self.after(lambda: router.edit_answer(self.project, self.qid, RfpAnswerIn(answer=answer), user=ALICE))
+
+    @rule()
+    def leave_it_blank(self):
+        self.after(lambda: router.leave_blank(self.project, self.qid))
+
+
+def test_figure_answers_never_change_the_library(pg):
+    run_state_machine_as_test(FigureAnswerMachine, settings=settings.get_profile("state-models"))
+
+
+CASE = {"kind": "case_study", "issue_id": "iss1", "company_id": "alpha", "slot": "named", "content_sha256": "v1", "title": "Alpha Steel AG, Climate",
+        "released_at": "2026-10-01", "quote": "Alpha Steel AG set a target."}
+CASE_ANSWER = "Alpha Steel AG set a target."
+
+
+def _release_case(version: str | None) -> None:
+    """Releases the named version `version` of case study `iss1` (None: withdraws it)."""
+    frozen = None if version is None else {"content": {"header": {"company": "Alpha Steel AG", "theme": "Climate", "period": "2025 to 2026", "status": "Closed"}, "reason": "No target."},
+                                           "content_sha256": version,
+                                           "record_sha256": "r", "by": "b", "at": "2026-10-01T10:00:00+00:00"}
+    JsonDocumentRepo(require_dsn(get_settings()), NAMESPACE).update(
+        "iss1", lambda cur: {"version": 1, "texts": {}, "figure": None, "naming": "named", "released": {"named": frozen, "anonymous": None}})
+
+
+class CaseStudyAnswerMachine(RuleBasedStateMachine):
+    """F4 and F5: an answer cites a case study; people release, withdraw, edit, approve and reopen in any order. An approval never
+    succeeds while the cited version is gone and the answer is not marked `withdrawn` (F4), and the library never changes (F5)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        with transaction() as s:
+            s.execute(text("TRUNCATE rfp_questions, rfp_projects, rfp_library_entries RESTART IDENTITY"))
+            s.execute(text("DELETE FROM app_documents WHERE namespace = :n"), {"n": NAMESPACE})
+            p = m.RfpProject(investor="X", filename="x.xlsx", content_key="k", run_status="done", created_by="alice")
+            s.add(p)
+            s.flush()
+            q = m.RfpQuestion(project_id=p.id, position=0, location="RFP!A2", answer_location="RFP!B2", question="Give a case study.",
+                              answer=CASE_ANSWER, status="drafted", flags=["check figure"], sources=[CASE])
+            s.add(q)
+            s.flush()
+            self.project, self.qid = p.id, q.id
+            s.execute(text("DELETE FROM stw_engagements WHERE engagement_id = 'iss1'"))
+            s.execute(text("INSERT INTO stw_companies (source, company_id, name) VALUES ('test', 'alpha', 'alpha') ON CONFLICT DO NOTHING"))
+            s.execute(text("INSERT INTO stw_engagements (source, engagement_id, company_id) VALUES ('test', 'iss1', 'alpha')"))
+        _release_case("v1")
+        self.released = "v1"  # the version released now
+        self.cited = "v1"  # the version the answer cites
+        self.library = self.entries()
+
+    def entries(self) -> list[tuple]:
+        with transaction() as s:
+            return [(e.id, e.question, e.answer, e.status, e.approved_on, e.review_by, e.owner, e.source_project_id)
+                    for e in s.scalars(select(m.RfpLibraryEntry).order_by(m.RfpLibraryEntry.id))]
+
+    def row(self) -> m.RfpQuestion:
+        with transaction() as s:
+            q = s.get(m.RfpQuestion, self.qid)
+            s.expunge(q)
+            return q
+
+    def after(self, action) -> None:
+        with contextlib.suppress(HTTPException):  # refused: nothing changed
+            action()
+        assert self.entries() == self.library, "F5: an answer with a case study changed the library"
+
+    @rule(version=st.sampled_from(["v1", "v2", None]))
+    def release_or_withdraw(self, version):
+        before = self.row().status
+        _release_case(version)
+        self.released = version
+        assert self.row().status == before, "F4: a release or withdrawal changed the status of an answer"
+
+    @rule(text=st.sampled_from([CASE_ANSWER, "Our own words."]), who=st.sampled_from([ALICE, BOB, CAROL]))
+    def edit_it(self, text, who):
+        self.after(lambda: router.edit_answer(self.project, self.qid, RfpAnswerIn(answer=text), user=who))
+
+    def gone(self) -> bool:
+        """Known from what the rules did, not from the code under test: the cited version is not released and no edit marked it."""
+        return self.released != self.cited and not any(src.get("withdrawn") for src in self.row().sources)
+
+    def refused_when_gone(self, action) -> None:
+        """F4: `action` approves; it must not leave an answer approved that was not, while its case study version is gone."""
+        before = self.row()
+        gone_before = self.gone()
+        self.after(action)
+        if gone_before and before.status != "approved":
+            assert self.row().status != "approved", "F4: approved while the cited case study version was gone and not marked withdrawn"
+
+    @rule(who=st.sampled_from([BOB, CAROL]))
+    def approve_it(self, who):
+        flags = list(self.row().flags)
+        self.refused_when_gone(lambda: router.approve(self.project, self.qid, RfpApproveIn(confirmed_flags=flags), user=who))
+
+    @precondition(lambda self: self.gone())
+    @rule(who=st.sampled_from([BOB, CAROL]))
+    def approve_it_when_gone(self, who):
+        flags = list(self.row().flags)
+        self.refused_when_gone(lambda: router.approve(self.project, self.qid, RfpApproveIn(confirmed_flags=flags), user=who))
+
+    @rule(who=st.sampled_from([BOB, CAROL]))
+    def withdraw_then_approve(self, who):
+        """The case the rules above reach only by chance: the version is withdrawn, then someone approves at once."""
+        _release_case(None)
+        self.released = None
+        flags = list(self.row().flags)
+        self.refused_when_gone(lambda: router.approve(self.project, self.qid, RfpApproveIn(confirmed_flags=flags), user=who))
+
+    @rule()
+    def approve_all_unchanged(self):
+        ids = [self.qid]
+        self.refused_when_gone(lambda: router.approve_unchanged(self.project, RfpApproveUnchangedIn(question_ids=ids, confirm_figures=True), user=BOB))
+
+    @rule(stale=st.booleans())
+    def insert_it(self, stale):
+        """`Insert as draft` of the released version (`stale`: of one that is no longer released); the answer then cites it."""
+        row, sha = self.row(), "v-old" if stale else self.released
+        if sha is not None:
+            body = RfpCaseStudyIn(issue_id="iss1", content_sha256=sha, seen_answer=row.answer)
+            self.after(lambda: router.insert_case_study(self.project, self.qid, body, user=ALICE))
+            now = self.row()
+            if stale:
+                assert (now.answer, now.status, now.sources) == (row.answer, row.status, row.sources), "F4: inserted a version that is not the released one"
+            elif now.sources != row.sources:
+                self.cited = now.sources[0]["content_sha256"]
+                assert now.status == "edited" and self.cited == self.released
+
+    @rule()
+    def fill_again(self):
+        """F1 (`fast-rfp-and-reports`): `Auto-fill again` never changes an answer a person inserted or edited."""
+        row = self.row()
+        with contextlib.suppress(Exception):  # every draft fails: the run ends `failed`
+            asyncio.run(store.autofill(self.project, _Nothing(), _Nothing()))
+        now = self.row()
+        assert (now.answer, now.status, now.sources) == (row.answer, row.status, row.sources), "F1: auto-fill changed an answer of a person"
+
+    @rule()
+    def reopen_it(self):
+        """`Reopen` on the page saves the answer as it is."""
+        answer = self.row().answer
+        self.after(lambda: router.edit_answer(self.project, self.qid, RfpAnswerIn(answer=answer), user=ALICE))
+
+    @rule()
+    def leave_it_blank(self):
+        self.after(lambda: router.leave_blank(self.project, self.qid))
+
+
+class _Nothing:
+    """A model that drafts nothing that passes and checks nothing."""
+
+    async def complete_structured(self, *, output_model, **_):
+        return output_model(), LLMUsage()
+
+
+def test_case_study_answers_are_never_approved_while_the_version_is_gone(pg):
+    run_state_machine_as_test(CaseStudyAnswerMachine, settings=settings.get_profile("state-models"))

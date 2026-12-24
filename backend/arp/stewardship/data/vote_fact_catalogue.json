@@ -1044,7 +1044,9 @@
    "esg"
   ],
   "prompt": "The company has a net-zero target.",
-  "published_field_ids": []
+  "published_field_ids": [
+   "tn_netzero_target"
+  ]
  },
  {
   "key": "interim_target",
@@ -1056,7 +1058,9 @@
    "esg"
   ],
   "prompt": "The company has an interim emission target.",
-  "published_field_ids": []
+  "published_field_ids": [
+   "tn_interim_target"
+  ]
  },
  {
   "key": "scope1_2_disclosed",
@@ -1068,7 +1072,9 @@
    "esg"
   ],
   "prompt": "The company discloses scope 1 and 2 emissions.",
-  "published_field_ids": []
+  "published_field_ids": [
+   "tn_scope12_disclosed"
+  ]
  },
  {
   "key": "scope3_disclosed",
@@ -1080,7 +1086,9 @@
    "esg"
   ],
   "prompt": "The company discloses scope 3 emissions.",
-  "published_field_ids": []
+  "published_field_ids": [
+   "tn_scope3_disclosed"
+  ]
  },
  {
   "key": "framework_aligned",
@@ -1092,7 +1100,9 @@
    "esg"
   ],
   "prompt": "The company reports in line with a climate framework.",
-  "published_field_ids": []
+  "published_field_ids": [
+   "tn_framework_aligned"
+  ]
  },
  {
   "key": "tnfd_aligned",
@@ -1104,7 +1114,9 @@
    "esg"
   ],
   "prompt": "The company reports in line with TNFD.",
-  "published_field_ids": []
+  "published_field_ids": [
+   "na_tnfd_aligned"
+  ]
  },
  {
   "key": "item_text",
@@ -1127,5 +1139,71 @@
    "ballot"
   ],
   "prompt": "One director election of the meeting has a shareholder proponent."
+ },
+ {
+  "key": "environmental_severity",
+  "type": "number",
+  "level": "company",
+  "unit": null,
+  "period_field": null,
+  "sources": [
+   "analyst"
+  ],
+  "prompt": "Severity of the most serious environmental controversy of the company on a scale from 0 to 5; entered by an analyst."
+ },
+ {
+  "key": "social_severity",
+  "type": "number",
+  "level": "company",
+  "unit": null,
+  "period_field": null,
+  "sources": [
+   "analyst"
+  ],
+  "prompt": "Severity of the most serious social controversy of the company on a scale from 0 to 5; entered by an analyst."
+ },
+ {
+  "key": "ceo_pay_ratio",
+  "type": "number",
+  "level": "company",
+  "unit": "x",
+  "period_field": null,
+  "sources": [
+   "DEF 14A"
+  ],
+  "prompt": "The CEO's total pay divided by the median employee's pay, as the proxy statement states it (420:1 is 420)."
+ },
+ {
+  "key": "pay_tsr_gap_pts",
+  "type": "number",
+  "level": "company",
+  "unit": "points",
+  "period_field": null,
+  "sources": [
+   "computed"
+  ],
+  "prompt": "Growth of the CEO's pay against the year before minus the company's shareholder return of that year, in percentage points."
+ },
+ {
+  "key": "repeat_years_against",
+  "type": "number",
+  "level": "company",
+  "unit": "years",
+  "period_field": null,
+  "sources": [
+   "computed"
+  ],
+  "prompt": "Consecutive years, ending with the latest earlier meeting, in which our own votes went against management at least once under the same guideline; the highest over all guidelines."
+ },
+ {
+  "key": "auditor_name",
+  "type": "text",
+  "level": "company",
+  "unit": null,
+  "period_field": null,
+  "sources": [
+   "DEF 14A"
+  ],
+  "prompt": "The name of the independent registered public accounting firm the statement asks the shareholders to ratify, as written (for example PricewaterhouseCoopers LLP)."
  }
 ]

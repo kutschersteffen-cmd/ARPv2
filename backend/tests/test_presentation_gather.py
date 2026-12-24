@@ -139,7 +139,23 @@ async def test_read_args_are_resolved_before_the_read_runs(fake_llm, monkeypatch
     monkeypatch.setattr(sandbox, "call_capability", fake)
     plan = _plan(("query_facts", {"company_ids": ["RWE"], "field_ids": ["x"]}))
     request, _ = await gather(PresentationIn(prompt="x"), None, fake_llm({"GatherPlan": [plan]}), ALICE)
-    assert seen == [["c-uuid"]] and [d.dataset_id for d in request.datasets] == ["query_facts_1"]
+    assert seen == [["c-uuid"]] and [(d.dataset_id, d.name) for d in request.datasets] == [("query_facts_1", "ARP company data")]
+
+
+async def test_a_deck_by_company_gets_names_instead_of_ids(fake_llm, monkeypatch):
+    seen = []
+
+    async def fake(capability_id, model, principal):
+        seen.append(model.include_names)
+        return {"value": 100.0, "groups": [{"key": "c-uuid", "label": "SAP", "value": 11.8}, {"key": "Energy", "label": None, "value": 5.0}]}
+
+    monkeypatch.setattr(gather_mod, "resolve_read_args", lambda capability_id, args, principal: args)
+    monkeypatch.setattr(sandbox, "call_capability", fake)
+    plan = _plan(("aggregate_holdings", {"metric_id": "portfolio_weight_pct", "group_by": "company_id"}))
+    request, _ = await gather(PresentationIn(prompt="x"), None, fake_llm({"GatherPlan": [plan]}), ALICE)
+    [data] = request.datasets
+    assert seen == [True] and "SAP" in str(data.rows) and "c-uuid" not in str(data.rows) and "Energy" in str(data.rows)
+    assert "value: 100.0" in request.qualitative_notes
 
 
 async def test_a_name_that_matches_nothing_is_a_note(fake_llm, fake_reads, monkeypatch):  # AC-40
@@ -166,3 +182,69 @@ async def test_gather_prompt_has_no_portfolios_line_without_portfolios(fake_llm,
     llm = fake_llm({"GatherPlan": [GatherPlan()]})
     await gather(PresentationIn(prompt="x"), None, llm, ALICE)
     assert "Portfolios:" not in llm.prompts[0]
+
+
+async def test_a_refused_read_is_asked_for_again_with_the_reason(fake_llm, monkeypatch):
+    async def call(capability_id, args, principal):
+        if args.metric_id != "green_capex":
+            raise sandbox.CapabilityRefused(400, "unknown field or metric: capex_green")
+        return {"rows": [{"company": "RWE", "value": 33.7262, "share": 0.00417}]}
+
+    monkeypatch.setattr(sandbox, "call_capability", call)
+    monkeypatch.setattr(gather_mod, "similar_metrics_suffix", lambda error: ". Metrics with a similar name: green_capex (Green CapEx)")
+    llm = fake_llm({"GatherPlan": [_plan(("aggregate_holdings", {"metric_id": "capex_green"})),
+                                   _plan(("aggregate_holdings", {"metric_id": "green_capex"}))]})
+    request, _ = await gather(PresentationIn(prompt="x"), None, llm, ALICE)
+    assert request.datasets[0].rows == [{"company": "RWE", "value": 33.7262, "share": 0.00417}]
+    assert "not run" not in request.qualitative_notes
+
+
+async def test_a_read_refused_twice_is_named_in_the_notes(fake_llm, monkeypatch):
+    async def call(capability_id, args, principal):
+        raise sandbox.CapabilityRefused(400, "no such metric")
+
+    monkeypatch.setattr(sandbox, "call_capability", call)
+    plan = _plan(("aggregate_holdings", {"metric_id": "m"}))
+    request, _ = await gather(PresentationIn(prompt="x"), None, fake_llm({"GatherPlan": [plan, plan]}), ALICE)
+    assert request.qualitative_notes == "Source: aggregate_holdings 1\n(read not run: no such metric)"
+
+
+async def _metric_m_is_refused(capability_id, args, principal):
+    if getattr(args, "metric_id", "") == "m":
+        raise sandbox.CapabilityRefused(400, "no such metric")
+    return {"rows": [{"a": 1}]}
+
+
+GOOD, BAD, FIXED = [("aggregate_holdings", {"metric_id": i}) for i in ("good", "m", "fixed")]
+NOTE = "Source: aggregate_holdings 2\n(read not run: no such metric)"
+
+
+async def test_a_failing_second_plan_keeps_the_first_reads(fake_llm, monkeypatch):
+    monkeypatch.setattr(sandbox, "call_capability", _metric_m_is_refused)
+    llm = fake_llm({"GatherPlan": [_plan(GOOD, BAD)]})  # no answer left for the second call: it raises
+    request, _ = await gather(PresentationIn(prompt="x"), None, llm, ALICE)
+    assert len(request.datasets) == 1 and request.qualitative_notes == NOTE
+
+
+async def test_a_second_plan_that_repeats_a_good_read_still_runs_the_corrected_one(fake_llm, monkeypatch):
+    seen = []
+
+    async def call(capability_id, args, principal):
+        seen.append(args.metric_id)
+        return await _metric_m_is_refused(capability_id, args, principal)
+
+    monkeypatch.setattr(sandbox, "call_capability", call)
+    request, _ = await gather(PresentationIn(prompt="x"), None, fake_llm({"GatherPlan": [_plan(GOOD, BAD), _plan(GOOD, FIXED)]}), ALICE)
+    assert seen == ["good", "m", "fixed"] and len(request.datasets) == 2 and request.qualitative_notes == ""
+
+
+async def test_a_refused_read_the_model_leaves_out_is_named(fake_llm, monkeypatch):
+    monkeypatch.setattr(sandbox, "call_capability", _metric_m_is_refused)
+    request, _ = await gather(PresentationIn(prompt="x"), None, fake_llm({"GatherPlan": [_plan(GOOD, BAD), _plan()]}), ALICE)
+    assert request.qualitative_notes == NOTE
+
+
+async def test_board_numbers_stay_as_they_are(fake_llm):
+    source = Source("exploration", "e1", blocks=[{"id": "b", "kind": "table", "source": {"columns": ["v"], "rows": [[1.2345]]}}])
+    request, _ = await gather(PresentationIn(prompt="x"), source, fake_llm({"GatherPlan": [GatherPlan()]}), ALICE)
+    assert request.datasets[0].rows == [{"v": 1.2345}]

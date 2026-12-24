@@ -26,6 +26,15 @@ NUMERIC = {FieldDataType.NUMBER, FieldDataType.CURRENCY_AMOUNT, FieldDataType.PE
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 PRINTED = re.compile(r"\d[\d.,]*\d|\d")
 _RAW_SCALE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*([A-Za-z']+)(?![\w²³])")
+_HEADER_FILLER = re.compile(r"[(),]|\b(?:in|of)\b", re.IGNORECASE)
+_EXCEPTION = re.compile(r"^\W*unless\b[^,]*,|\b(?:except|unless)\b.*", re.IGNORECASE | re.DOTALL)  # "in millions, except per share data"
+_PER = re.compile(r"/|\bper\b", re.IGNORECASE)
+_DOLLAR_NAME = re.compile(r"(?:u\.?s\.?\s+)?dollars?", re.IGNORECASE)
+_CURRENCY_NAME = re.compile(r"(?:u\.?s\.?\s+)?dollars?|euros?", re.IGNORECASE)
+_SCALE_BEFORE_CURRENCY = re.compile(r"\b([TkKM])(?=€|(?:EUR|USD|GBP|CHF)\b)")  # "TEUR", "T€", "kEUR", "MEUR"
+_SCALE_AFTER_CURRENCY = re.compile(r"([$€£¥]|\b(?:EUR|USD|GBP|CHF))(?=(?:k|m|mn|mm|bn|mio|mrd)\b)", re.IGNORECASE)  # "$M", "€bn"
+_PREFIX_SCALE = {"T": "thousand ", "k": "thousand ", "K": "thousand ", "M": "million "}
+_PER_UNIT_FIELD = re.compile(r"share|\beps\b|dividend|aktie|\bper\b|price|\barpu\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -59,23 +68,38 @@ def _raw_scale(raw: str | None) -> tuple[float, bool] | None:
     return None
 
 
+def _unglued(text: str) -> str:
+    """"TEUR" -> "thousand EUR", "$M" -> "$ M"; a ratio stays as it is: the "bn" of "FTE/€bn" is no scale of the value."""
+    if _PER.search(_EXCEPTION.sub("", text)):
+        return text
+    text = _SCALE_BEFORE_CURRENCY.sub(lambda m: _PREFIX_SCALE[m[1]], text)
+    return _SCALE_AFTER_CURRENCY.sub(r"\1 ", text)
+
+
 def _split(text: str) -> tuple[float, bool, str | None]:
-    """split_unit, retried without "in"/"of"/brackets/commas (a header like "USD, in thousands");
+    """split_unit, retried without "in"/"of"/brackets/commas and an "except" clause (a header like "USD, in thousands");
     a lone scale word gives no base unit."""
+    text = _unglued(text)
     scale, amb, base = split_unit(text)
     if not is_known(base):
-        cleaned = re.sub(r"[(),]|\b(?:in|of)\b", " ", text).strip()
+        cleaned = _HEADER_FILLER.sub(" ", _EXCEPTION.sub("", text)).strip()
         if hit := lookup_scale(cleaned):
             return hit[0], hit[1], None
         s2, a2, b2 = split_unit(cleaned)
-        if is_known(b2):
+        if is_known(b2) or _CURRENCY_NAME.fullmatch(b2):  # "Dollars in millions": the scale counts, though "Dollars" is no known unit
             return s2, a2, b2
     return scale, amb, base or None
 
 
-def unit_from_raw(raw: str | None) -> str | None:
+def _is_duration(unit: str | None) -> bool:
+    info = lookup_unit(unit) if unit else None
+    return info is not None and info.dimension == "duration"
+
+
+def unit_from_raw(raw: str | None, *, duration: bool = False) -> str | None:
     """Unit text read around a number in raw_value_text: "12.5%" -> "%", "$1.2bn" -> "$ bn",
-    "1,234 thousand tonnes" -> "thousand tonnes". Longest readable run of words wins."""
+    "1,234 thousand tonnes" -> "thousand tonnes". Longest readable run of words wins.
+    A time ("over 3 years 45%") stands beside the value and is its unit only where the field holds a `duration`."""
     for m in _NUMBER.finditer(raw or ""):
         before = raw[: m.start()].split()
         info = lookup_unit(before[-1]) if before else None
@@ -86,21 +110,107 @@ def unit_from_raw(raw: str | None) -> str | None:
             if not text:
                 continue
             _, _, base = _split(text)
+            if not duration and _is_duration(base):
+                continue
             if base is not None and is_known(base):
                 return text
     return None
 
 
-def _canonical(field: FieldDefinition, value: float, pv: PeriodValue, end: date | None):
-    """(canonical_value, canonical_unit, scale_applied, FxRate | None); raises _CheckFailed."""
-    unit_text = pv.unit_text or unit_from_raw(pv.raw_value_text)
+def _stated_scale(unit_text: str | None, raw_text: str | None) -> tuple[float, str | None]:
+    """The scale word's factor and the unit without it ("$ billion" -> 1e9, "$"); raises _CheckFailed when unclear."""
     unit_scale, unit_amb, base = _split(unit_text) if unit_text else (1.0, False, None)
-    raw = _raw_scale(pv.raw_value_text)
+    info = lookup_unit(base) if base else None
+    bare = info is not None and info.dimension in ("percent", "duration")  # "cut 5 million tonnes or 15 percent"
+    raw = None if bare else _raw_scale(raw_text)
     if unit_scale != 1.0 and raw and raw[0] != unit_scale:
         raise _CheckFailed("scale stated twice and differs")
     scale, amb = (unit_scale, unit_amb) if unit_scale != 1.0 else (raw or (1.0, False))
     if amb:
-        raise _CheckFailed(f"ambiguous scale in {unit_text if unit_scale != 1.0 else pv.raw_value_text!r}")
+        raise _CheckFailed(f"ambiguous scale in {unit_text if unit_scale != 1.0 else raw_text!r}")
+    return scale, base
+
+
+def printed_amount(value: float, unit_text: str | None, raw_text: str | None) -> tuple[float, str | None] | None:
+    """The number after its scale word and its unit as printed, an ambiguous "$" included; None when the scale is unclear."""
+    try:
+        scale, base = _stated_scale(unit_text or unit_from_raw(raw_text), raw_text)
+    except _CheckFailed:
+        return None
+    return value * scale, base
+
+
+def base_unit(unit_text: str) -> tuple[str, float] | None:
+    """The base unit and the factor to it ("€ million" -> ("EUR", 1e6)): values whose units share a base can be compared.
+    None where two texts could mean different things: an unknown unit, "$" (which dollar?), a ratio ("per year" and "per month"
+    are not told apart), a count (employees are not sites) and a scale with an exception ("in millions, except per share")."""
+    if _EXCEPTION.search(unit_text):
+        return None
+    scale, base = printed_amount(1.0, unit_text, None) or (1.0, None)
+    info = lookup_unit(base) if base else None
+    if info is None or info.ambiguous or info.dimension == "count":
+        return None
+    return info.canonical, scale * info.factor
+
+
+_AREA_OR_VOLUME = re.compile(r"(?<![^\W\d])[a-z]{0,2}m(?:[²³]|[23](?!\d))", re.IGNORECASE)  # the "m" of "m3" is no million
+
+
+def _is_currency(text: str) -> bool:
+    info = lookup_unit(text)
+    return info is not None and info.dimension == "currency"
+
+
+def _scale_of(word: str) -> tuple[float, bool] | None:
+    if _is_currency(word[:3]):
+        word = word[3:]  # "SEKm"
+    elif _is_currency(word[1:]):
+        word = _PREFIX_SCALE.get(word[0], "").strip()  # "MSEK"
+    return lookup_scale(word)
+
+
+def _scales_in(text: str) -> set[float]:
+    """The factors of all scale words, wherever they stand and with a footnote mark: "1.2 EUR billion", "€bn 1.2", "1.2 million1"."""
+    words = re.findall(r"[^\W\d¹²³]+", _AREA_OR_VOLUME.sub(" ", _unglued(text)))
+    return {hit[0] for word in words if (hit := _scale_of(word))}
+
+
+def hides_scale(unit_text: str | None, raw_text: str | None) -> bool:
+    """The raw text states a scale and the unit another one or none: "€1.2 billion" stored as 1.2 with the unit "€"."""
+    stated = _scales_in(raw_text or "")
+    if not stated or not unit_text:
+        return False
+    scale, base = printed_amount(1.0, unit_text, None) or (1.0, None)
+    info = lookup_unit(base) if base else None
+    printed = unit_text.casefold() in raw_text.casefold()
+    if info is None and not printed:  # the scale belongs to another number of the text
+        return False
+    if info is not None and info.dimension in ("percent", "duration"):  # "12% of €5 billion" is 12, "by 2030, 5 million tonnes" is 2030
+        return False
+    of_unit = _scales_in(unit_text) | {scale}
+    if info and not printed:  # "1.2 million tonnes" stored as 1.2 "Mt" fits, "1.2 thousand Mt" does not
+        of_unit.add(info.factor)
+    return not stated & of_unit
+
+
+def _in_currency(base: str | None, currency: str | None) -> str | None:
+    """The unit with the report's currency where the unit text names none ("In millions") or not which dollar ("$")."""
+    return currency if currency and (base is None or base == "$" or _DOLLAR_NAME.fullmatch(base)) else base
+
+
+def _canonical(field: FieldDefinition, value: float, pv: PeriodValue, end: date | None, currency: str | None):
+    """(canonical_value, canonical_unit, scale_applied, FxRate | None); raises _CheckFailed."""
+    if field.unit is None and _is_duration(pv.unit_text):  # a year takes no scale: "cut 5 million tonnes by 2030"
+        return value, pv.unit_text, 1.0, None
+    unit_text = pv.unit_text or unit_from_raw(pv.raw_value_text, duration=_is_duration(field.unit))
+    scale, base = _stated_scale(unit_text, pv.raw_value_text)
+    is_money = field.data_type == FieldDataType.CURRENCY_AMOUNT
+    if scale != 1.0 and not is_money and _CURRENCY_NAME.fullmatch(base or ""):
+        raise _CheckFailed(f"{unit_text!r} is the scale of the table's amounts; unclear whether it applies to {field.name}")
+    plain_amount = is_money and not _PER_UNIT_FIELD.search(field.name)
+    if scale != 1.0 and _EXCEPTION.search(unit_text or "") and not plain_amount:
+        raise _CheckFailed(f"{unit_text!r} names an exception; unclear whether the scale applies to {field.name}")
+    base = _in_currency(base, currency if is_money else None)
     src = lookup_unit(base) if base else None
     if src and src.ambiguous:
         raise _CheckFailed(f"ambiguous unit {base!r}")
@@ -138,8 +248,9 @@ def _canonical(field: FieldDefinition, value: float, pv: PeriodValue, end: date 
 
 def typed_value(
     field: FieldDefinition, pv: PeriodValue, *, fiscal_year_end: str | None, planned: set[str] | None = None,
-    decimal: Decimal | None = None,
+    decimal: Decimal | None = None, currency: str | None = None,
 ) -> TypedValue:
+    """`currency`: what the report prints beside the amount (`printed_currency`), used where the unit text leaves it open."""
     period = resolve_period(pv.period_text, fiscal_year_end=fiscal_year_end)
     if period.end is None and planned and pv.planned_period_end in planned:
         end = date.fromisoformat(pv.planned_period_end)
@@ -175,7 +286,7 @@ def typed_value(
     canonical = canonical_unit = scale = rate = None
     if field.data_type in NUMERIC and numeric:
         try:
-            canonical, canonical_unit, scale, rate = _canonical(field, float(value), pv, period.end)
+            canonical, canonical_unit, scale, rate = _canonical(field, float(value), pv, period.end, currency)
         except _CheckFailed as e:
             reasons.append(ReasonCode.CHECK_FAILED)
             notes.append(str(e))

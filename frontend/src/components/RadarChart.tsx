@@ -1,6 +1,7 @@
 import "./radar.css";
 import { useMemo } from "react";
-import { layoutRadar, flagLabel } from "../lib/radar";
+import { layoutRadar, flagLabel, RADAR_WIDTH } from "../lib/radar";
+import { useChartWidth } from "../lib/useChartWidth";
 import type { RadarTheme } from "../types";
 
 /** The Theme Radar chart (spec theme-radar-screen): x = mentions in the theme's last scan, y = burst, dot size = companies
@@ -16,9 +17,11 @@ export function RadarChart({
   onSelect: (radarId: string) => void;
   height?: number;
 }) {
-  const layout = useMemo(() => layoutRadar(themes, height), [themes, height]);
-  const { plot, width } = layout;
+  const [place, width] = useChartWidth(RADAR_WIDTH);
+  const layout = useMemo(() => layoutRadar(themes, height, width), [themes, height, width]);
+  const { plot } = layout;
   return (
+    <div ref={place}>
     <svg className="radar-chart" viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Theme Radar chart">
       {layout.xTicks.map((t) => (
         <g key={`x${t.v}`}>
@@ -57,9 +60,11 @@ export function RadarChart({
             onClick={() => onSelect(d.id)}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(d.id); } }}
           />
-          {d.text && <text className="radar-label" x={d.text.x} y={d.text.y} textAnchor={d.text.anchor}>{d.label}</text>}
         </g>
       ))}
+      {/* Above every line and tail, so none runs through a name. */}
+      {layout.dots.map((d) => d.text && <text key={d.id} className="radar-label" x={d.text.x} y={d.text.y} textAnchor={d.text.anchor}>{d.label}</text>)}
     </svg>
+    </div>
   );
 }

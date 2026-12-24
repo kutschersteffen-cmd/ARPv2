@@ -5,6 +5,7 @@ import {
   editedSource, firstLine, groupLabel, hasEmphasis, liveLabel, menuItems, parseMarkdown, svgDataUrl, tileChange, tileValue, unverifiedLine,
   type BoardBlock, type Cell, type ChecklistItem, type DiagramTheme, type FromFrame, type Inline, type MenuItem, type Tile, type ToFrame,
 } from "../lib/board";
+import { Icon } from "./Icon";
 
 /** The Board tab (spec agent-board, slice 3): a plan's blocks top to bottom, a `⋯` menu on each, and one field at the
  * bottom that asks the agent to draw. While the tab is open it re-reads the plan every 10 s and redraws the blocks
@@ -104,7 +105,7 @@ export function AgentBoard({ planId, planStatus, idPrefix, kind = "plan" }: { pl
     <div className="board">
       {error && <p className="error-text" role="alert">{error}</p>}
       {blocks === null ? (
-        <p className="muted">Loading the board…</p>
+        <p className="muted loading">Loading the board…</p>
       ) : list.length === 0 && !drawing ? (
         <p className="muted board-empty">{EMPTY_BOARD}</p>
       ) : (
@@ -217,7 +218,7 @@ function BlockCard(p: {
             onChange={(e) => setEditing(e.target.value)} aria-describedby={editError ? `${base}-edit-err` : undefined} />
           {editError && <p id={`${base}-edit-err`} className="error-text board-field-error">{editError}</p>}
           <div className="toolbar">
-            <button type="submit">Save</button>
+            <button type="submit"><Icon name="Save" />Save</button>
             <button type="button" className="secondary" onClick={() => { setEditing(null); setEditError(null); }}>Cancel</button>
           </div>
         </form>
@@ -232,7 +233,7 @@ function BlockCard(p: {
           <input id={`${base}-ask`} type="text" value={asking} disabled={askBusy} maxLength={2000} autoFocus
             placeholder="Say what to change…" onChange={(e) => setAsking(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Escape") setAsking(null); }} aria-describedby={askError ? `${base}-ask-err` : undefined} />
-          {askBusy && <p className="muted board-field-error" role="status">Drawing…</p>}
+          {askBusy && <p className="muted board-field-error loading" role="status">Drawing…</p>}
           {askError && <p id={`${base}-ask-err`} className="error-text board-field-error">{askError}</p>}
         </form>
       )}
@@ -455,16 +456,22 @@ function BoardDiagram({ source, title, theme }: { source: string; title: string;
   );
 }
 
-/** The page's colours as the diagram frame needs them, resolved to hex. ARP has one theme (black), so they never change. */
+/** The page's colours as the diagram frame needs them, resolved to hex, again after each switch between dark and light. */
 function useDiagramTheme(): DiagramTheme | null {
   const [theme, setTheme] = useState<DiagramTheme | null>(null);
-  useEffect(() => setTheme(readTheme()), []);
+  useEffect(() => {
+    const read = () => setTheme(readTheme());
+    read();
+    const switched = new MutationObserver(read);
+    switched.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => switched.disconnect();
+  }, []);
   return theme;
 }
 
 function readTheme(): DiagramTheme {
   const root = document.documentElement;
-  const dark = true;
+  const dark = root.dataset.theme !== "light";
   const probe = document.createElement("span");
   probe.style.display = "none";
   document.body.append(probe);

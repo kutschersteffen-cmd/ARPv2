@@ -84,13 +84,12 @@ def test_ac4c_kbd_normal(page):
 
 def test_ac5_heading_weights(page):
     _open(page, "/#/home")
-    # research-workbench slice 2: Home's h1 is Geist 32 px, weight 600; the workspace name on a link is 16 px, weight 500.
+    # research-workbench slice 2: the page title is Geist 14.5 px in the 44 px page bar, weight 600; the workspace name on a link is 14 px, weight 600 (home-inbox-tasks).
     h1 = page.locator(".home h1")
-    assert _style(h1, "fontSize") == "32px" and _style(h1, "fontWeight") == "600"
+    assert _style(h1, "fontSize") == "14.5px" and _style(h1, "fontWeight") == "600"
     name = page.locator(".ws-link-name").first
     name.wait_for()
-    assert float(_style(name, "fontSize")[:-2]) >= 16
-    assert _style(name, "fontWeight") == "500"
+    assert _style(name, "fontSize") == "14px" and _style(name, "fontWeight") == "600"
 
 
 def test_ac6_dark_hairline(page):
@@ -102,7 +101,7 @@ def test_ac6_dark_hairline(page):
     except Exception:
         page.keyboard.press("Control+Alt+b")
         panel.wait_for()
-    assert _style(page.locator(".ctx-panel"), "borderLeftColor") == "rgb(34, 42, 56)"  # Marine line #222A38 (--arp-line)
+    assert _style(page.locator(".ctx-panel"), "borderLeftColor") == "rgb(32, 33, 34)"  # Marine line #202122 (--arp-line)
     page.keyboard.press("Control+k")
     field = page.locator(".palette-input")
     field.wait_for()
@@ -128,7 +127,7 @@ def test_ac9b_phone_rail_opaque(page):
 
 @pytest.mark.parametrize("scheme", ["dark"])  # the light case went with the light theme (expressive-ui-orb)
 def test_ac9c_badge_solid(page, scheme):
-    page.route("**/api/review/items/summary", _long_badge)
+    page.route("**/api/inbox", _long_badge)
     _open(page, "/#/stewardiq", scheme=scheme)
     badge = page.locator("nav.wb-rail .wb-count").first
     bg = _style(badge, "backgroundColor")  # the count is a small solid chip on the rail
@@ -140,6 +139,6 @@ def test_small_card_title_keeps_600(page):
     # Final review: `.card h2` went to 500, but 16px card titles keep 600.
     fid = page.request.post(f"{API}/api/argus/flows").json()["flow_id"]
     _open(page, f"/#/argus/{fid}/3")
-    h2 = page.locator(".argus-schema-pick h2").first
+    h2 = page.locator(".argus-part h2").first
     h2.wait_for()
     assert float(_style(h2, "fontSize")[:-2]) < 20 and _style(h2, "fontWeight") == "600"

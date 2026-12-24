@@ -35,7 +35,7 @@ def test_ac47_existing_presets_unchanged():
         if pid == "sch_green_lowcarbon":  # the three share fields moved to version 3 (spec 2026-10-31-extraction-quick-wins)
             fields = [{**f, "version": 3 if f["field_id"].endswith("_share_pct") else f["version"]} for f in fields]
         assert [_shape(f) for f in PRESETS[pid]().fields] == fields
-    assert set(PRESETS) == set(snap) | {"sch_transition_capex", "sch_transition_plan_actions", "sch_transition_delivery_kpis", "sch_sector_kpis", "sch_segment_revenue"}
+    assert set(PRESETS) == set(snap) | {"sch_transition_capex", "sch_transition_plan_actions", "sch_transition_delivery_kpis", "sch_sector_kpis", "sch_segment_revenue", "sch_transition_numbers", "sch_nature_numbers", "sch_company_profile", "sch_facts_cement", "sch_facts_pay", "sch_green_bond_report"}
 
 
 def test_capex_fields_and_types():
@@ -72,3 +72,10 @@ def test_planned_and_blast_furnace_sentences():
     for fid in ("tc_capex_total_planned", "tc_lowcarbon_capex_planned", "tc_lowcarbon_capex_share_pct_planned"):
         assert "period_end of the planned fiscal year" in by[fid].extraction_instructions
     assert "same capacity is not new build" in by["tc_new_blast_furnace"].extraction_instructions
+
+
+def test_lowcarbon_amounts_are_also_searched_under_the_taxonomys_words():
+    f = {f.field_id: f for f in build_transition_capex_schema().fields}
+    assert f["tc_lowcarbon_capex"].search_queries == ["Taxonomy-aligned CapEx"]
+    assert f["tc_lowcarbon_capex_planned"].search_queries == ["Taxonomy CapEx plan, planned investments"]
+    assert {f[i].version for i in ("tc_lowcarbon_capex", "tc_lowcarbon_capex_planned")} == {2}  # a new version, so a stored schema takes it up

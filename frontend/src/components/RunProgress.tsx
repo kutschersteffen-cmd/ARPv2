@@ -3,6 +3,9 @@ import { api } from "../api/client";
 import type { RunManifest } from "../types";
 import { pollAfter } from "../lib/poll";
 import { batchWaitText, canResumeRun, NO_MODEL_CALLS, progressUnit, runGone, spentNothing } from "../lib/runs";
+import { StatusPill } from "./StatusPill";
+import { Icon } from "./Icon";
+import { apiMessage } from "../lib/apiError";
 
 export function RunProgress({
   runId,
@@ -56,7 +59,7 @@ export function RunProgress({
       // slower, in case the backend comes back. A run that no longer exists is not coming back.
       if (cancelledRef.current) return;
       if (runGone((err as Error).message)) return setGone(true);
-      setLoadError((err as Error).message);
+      setLoadError(apiMessage(err));
       timerRef.current = pollAfter(poll, pollMs * 4);
     }
   }
@@ -80,7 +83,7 @@ export function RunProgress({
       setCancelAsked(true);
       await poll();
     } catch (err) {
-      setActionError((err as Error).message);
+      setActionError(apiMessage(err));
     } finally {
       setActionBusy(false);
     }
@@ -94,7 +97,7 @@ export function RunProgress({
       timerRef.current();
       await poll(); // status is "running" again server-side — re-arms continued polling
     } catch (err) {
-      setActionError((err as Error).message);
+      setActionError(apiMessage(err));
     } finally {
       setActionBusy(false);
     }
@@ -113,7 +116,7 @@ export function RunProgress({
         </button>
       </p>
     ) : (
-      <p className="status-text">Loading run status…</p>
+      <p className="status-text loading">Loading run status…</p>
     );
   }
 
@@ -127,7 +130,7 @@ export function RunProgress({
     <div className="run-progress">
       <div className="run-progress-header">
         <strong>{manifest.run_id}</strong>
-        <span className={`status-pill status-${manifest.status}`} role="status">{manifest.status}</span>
+        <StatusPill status={manifest.status} role="status" />
       </div>
       {manifest.batch_wait && <p className="help-text" role="status">{batchWaitText(manifest.batch_wait)}</p>}
       <div
@@ -162,12 +165,12 @@ export function RunProgress({
       {(canCancel || canResume) && (
         <div className="toolbar">
           {canCancel && (
-            <button onClick={cancelRun} disabled={actionBusy || cancelling}>
+            <button onClick={cancelRun} disabled={actionBusy || cancelling} aria-busy={actionBusy}><Icon name="Stop" />
               Cancel run
             </button>
           )}
           {canResume && (
-            <button onClick={resumeRun} disabled={actionBusy}>
+            <button onClick={resumeRun} disabled={actionBusy} aria-busy={actionBusy}><Icon name="Start" />
               Resume run
             </button>
           )}

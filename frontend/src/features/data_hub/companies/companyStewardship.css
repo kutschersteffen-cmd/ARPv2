@@ -1,0 +1,81 @@
+/* The Stewardship page of a company (spec company-stewardship-page): facts, goals, the line per theme, contacts and meetings. */
+.cs-page { container: stewardship / inline-size; }
+.cs-page .key-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 16px; }
+.cs-page .key-figures > div { align-content: start; }
+.cs-page > p { font-size: 13px; }
+.cs-page :is(p, h2, h3, td, b, dd) { overflow-wrap: anywhere; }
+.cs-page .wb-section { margin-bottom: 24px; }
+.cs-page .wb-section p { margin: 0; }
+
+.st-programmes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 12px; }
+.st-programmes b { margin-right: 4px; font-weight: 500; }
+.st-tag:not(:last-child)::after { content: ","; }
+.st-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; }
+.st-head h2 { margin: 0; }
+
+/* Objectives */
+.st-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.st-steps li { position: relative; display: grid; align-content: start; gap: 2px; padding: 18px 8px 0 0; color: var(--arp-ink3); }
+.st-steps li::before { position: absolute; top: 0; left: 0; z-index: 1; box-sizing: border-box; width: 9px; height: 9px; border: 1.5px solid var(--arp-ink3); border-radius: 50%; background: var(--arp-ground); content: ""; }
+.st-steps li:not(:last-child)::after { position: absolute; top: 4px; right: 0; left: 9px; height: 1px; background: var(--arp-line); content: ""; }
+.st-steps li[data-done]::before { border-color: var(--arp-teal); background: var(--arp-teal); }
+.st-steps b { overflow-wrap: normal; font-weight: 400; }
+.st-steps li[data-done] b { color: var(--arp-ink); }
+.st-steps li[aria-current] b { font-weight: 500; }
+.st-steps span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.st-late { color: var(--arp-amber); }
+
+/* Since 2024 */
+.st-mark { display: inline-block; box-sizing: border-box; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 50%; }
+.st-mark[data-filled] { background: currentColor; }
+
+/* Interactions beside people and holding */
+
+.st-contacts { margin: 0; padding: 0; list-style: none; }
+.st-contacts a { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 2px 12px; padding: 8px 4px; border-bottom: 1px solid var(--arp-line); color: var(--arp-ink2); font-size: 14px; text-decoration: none; }
+.st-contacts a:hover { background: var(--arp-hover); }
+.st-contacts a > :not(i) { grid-column: 2; }
+.st-contacts .st-mark { grid-row: 1; align-self: center; }
+.st-contacts .muted { font-size: 13px; }
+.st-contacts b { color: var(--arp-ink); font-weight: 500; }
+.st-plain tbody tr { cursor: default; }
+.wb-page .st-plain tbody tr:hover { background: none; }
+
+/* Shareholder meetings */
+.cs-items tbody td { vertical-align: top; } /* a reason can be taller than the list window */
+.cs-items :is(th, td):first-child { width: 44px; }
+.cs-items :is(th, td):nth-last-child(-n + 2) { width: 96px; overflow-wrap: normal; }
+.cs-items .cs-reason { width: 32%; }
+.cs-items b { font-weight: 600; overflow-wrap: inherit; }
+.wb-fold-body .cs-items tbody tr { cursor: pointer; }
+.cs-result { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; }
+.cs-squares { display: inline-flex; flex-wrap: wrap; gap: 3px; max-width: 260px; }
+.cs-squares i { box-sizing: border-box; width: 9px; height: 9px; border: 1.5px solid var(--arp-ink2); border-radius: 2px; background: var(--arp-ink2); }
+.cs-squares i[data-against] { background: none; }
+
+/* One contact */
+.st-contact-nav { font-size: 14px; }
+.cs-page .st-title { margin: 2px 0 6px; font: 500 20px/1.3 var(--font-display); text-wrap: balance; }
+.cs-page > .st-summary { max-width: 72ch; margin: 0 0 24px; color: var(--arp-ink2); font-size: 14px; }
+.cs-page p.st-text { max-width: 72ch; font-size: 14px; line-height: 1.6; white-space: pre-line; }
+.st-halves { table-layout: fixed; }
+.st-followed a { color: var(--arp-teal); }
+.st-followed td:first-child { width: 130px; color: var(--arp-ink2); }
+.st-followed td:last-child { width: 110px; }
+.st-details { display: grid; gap: 10px; margin: 0 0 16px; font-size: 13px; }
+.st-details > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 12px; }
+.st-details dt { color: var(--arp-ink3); }
+.st-details dd { margin: 0; overflow-wrap: anywhere; }
+
+@container stewardship (max-width: 640px) {
+  .cs-squares { display: none; }
+  .cs-items .cs-reason { width: auto; }
+}
+@container stewardship (max-width: 480px) {
+  .cs-items .cs-reason { display: none; } /* a tap on the row shows the whole reason */
+  .st-steps { grid-template-columns: minmax(0, 1fr); }
+  .st-steps li { grid-template-columns: 1fr auto; padding: 0 0 10px 20px; }
+  .st-steps li::before { top: 4px; }
+  .st-steps li:not(:last-child)::after { top: 13px; right: auto; bottom: -4px; left: 4px; width: 1px; height: auto; }
+}
+@media (max-width: 640px) { .cs-items :is(th, td):is(:first-child, :nth-last-child(-n + 2)) { width: 1%; } }

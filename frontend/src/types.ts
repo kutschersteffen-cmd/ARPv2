@@ -46,18 +46,36 @@ export type ArgusDraft = Served<S["ArgusFlow"]>; // as GET /api/argus/flows list
 export type ArgusProfile = Served<S["Profile"]>;
 export type ArgusProfileSettings = ArgusProfile["settings"];
 export type ArgusProfileTemplate = Served<S["ProfileTemplate"]>;
-export type ArgusProfileTest = Served<S["ProfileTest"]>;
-export type ArgusProfileTestView = Served<S["ProfileTestView"]>;
 export type Project = Served<S["Project"]>; // an Argus project (spec argus-projects)
 export type Addon = Served<S["Addon"]>;
 export type ProjectSummary = Served<S["ProjectSummary"]>;
+/** Where companies of a project come from: a portfolio or index, a theme of Theme Lab, or single companies. */
+type StoredSource = Project["setup"]["sources"][number];
+/** The API leaves out what only a theme of Theme Lab has: the schema it brought and when it was sent. */
+export type ProjectSource = Omit<StoredSource, "schema_ref" | "sent_at"> & Partial<Pick<StoredSource, "schema_ref" | "sent_at">>;
+export type ProjectSetupPatch = S["SetupPatch"];
+export type Bond = Served<S["Bond"]>;
+export type HeldBond = Served<S["HeldBond"]>;
+export type SetupPreview = Served<S["SetupPreview"]>;
+export type ResolvedCompanies = Served<S["ResolvedCompanies"]>;
+export type RunPlan = Served<S["RunPlan"]>;
+export type RunStart = S["RunStart"];
+export type RunCompanyResult = Served<S["RunCompanyResult"]>;
+export type SchemaComparison = Served<S["SchemaComparison"]>;
+export type ProjectMatrix = Served<S["ProjectMatrix"]>;
+export type ProjectTheme = Served<S["ThemeView"]>;
+export type DatasetInfo = Served<S["DatasetInfo"]>;
+export type CalibrationStatus = Served<S["CalibrationStatus"]>;
+export type DecisionCounts = Served<S["DecisionCounts"]>;
 export type ProjectResults = Served<S["ProjectResults"]>;
 export type Calibration = Served<S["Calibration"]>;
 export type CalibrationStarted = Served<S["CalibrationStarted"]>;
 export type Proposal = Served<S["Proposal"]>;
 export type ProjectPatch = S["ProjectPatch"];
 export type DryRunRequest = S["DryRunRequest"];
-export type ReviewRules = Served<S["ReviewRules"]>;
+// `require_ready` is left out of the answer while it was never set.
+export type ReviewRules = Omit<Served<S["ReviewRules"]>, "require_ready"> & { require_ready?: boolean };
+export type ProjectReadiness = Served<S["ProjectReadiness"]>;
 export type ArgusProfileOverrides = ArgusFlow["settings"]["overrides"]; // every key, null where nothing is overridden
 export type FlowRow = Served<S["FlowRow"]>;
 export type FlowFile = Served<S["FlowFile"]>;
@@ -71,15 +89,7 @@ export type ReviewSuggestion = RunReviewSuggestions["suggestions"][number];
 /** One entry of `GET /api/ratings/by-company/{issuer_ref}`: the latest ratified version of a rating that covers the company. */
 export type CompanyRating = { rating_id: string; name: string; version: number; letter: string; score: number; provisional: boolean };
 export type Dossier = Served<S["DossierView"]>;
-export type DossierItem = Served<S["DossierItem"]>;
-export type DossierStepState = Dossier["steps"][number]["state"];
-export type ResearchView = Served<S["ResearchView"]>;
 export type ResearchRound = Served<S["ResearchRound"]>;
-export type ResearchSource = Served<S["ResearchSource"]>;
-export type ResearchNote = NonNullable<ResearchRound["note"]>;
-export type SourceCategory = ResearchSource["category"];
-export type ProposalStarted = Served<S["ProposalStarted"]>;
-export type RunStarted = Served<S["RunStarted"]>;
 export type PriorRun = Served<S["PriorRun"]>;
 
 export type RfpLibraryEntry = Served<S["RfpLibraryEntryOut"]>;
@@ -103,15 +113,22 @@ export type DeskChatSummary = Served<S["DeskChatListItem"]>;
 export type DeskChat = Served<S["DeskChatOut"]>;
 export type DeskChatCreated = Served<S["DeskChatCreated"]>;
 export type DeskScopeItem = Served<S["DeskScopeItem"]>;
-export type DeskCompanies = Served<S["DeskCompanies"]>;
+export type DeskQuestionScope = Served<S["DeskQuestionScope"]>;
 export type DeskUpload = Served<S["DeskUploadOut"]>;
 export type DeskTurnStarted = Served<S["DeskTurnStarted"]>;
 export type DeskStage = Served<S["DeskStage"]>;
-export interface DeskSource { n: number; kind: string; company_name: string | null; filename?: string; run_id?: string; form?: string; filed?: string | null; period_end?: string; source_url?: string | null; text: string; scores?: { fulltext?: number; vector?: number }; used: boolean }
+export interface DeskSource { n: number; kind: string; company_id?: string | null; company_name: string | null; doc_type?: string; filename?: string; run_id?: string; form?: string; filed?: string | null; period_end?: string; source_url?: string | null; text: string; scores?: { fulltext?: number; vector?: number }; used: boolean }
 export interface DeskCitation { source: number; quote: string; grounded: boolean; page: number | null; source_kind?: string | null }
 export interface DeskSentence { n: number; text: string; status: "found" | "calculated" | "to_check"; citations: DeskCitation[]; calculation: string | null }
 interface DeskCalculation { id: string; display: string | null; unit: string; formula: string | null; error: string | null }
-export interface DeskAnswer { sentences: DeskSentence[]; calculations: DeskCalculation[]; check: { found: number; calculated: number; to_check: number } }
+/** A company's row of an answer; `sentences` names its sentences by `n` and is missing while the turn runs. */
+export interface DeskRow {
+  company_id: string | null; company_name: string; upload_id: number | null;
+  status: "reading" | "answered" | "not_found" | "no_report" | "unreadable" | "failed";
+  error: string | null; answer: string | null; to_check: boolean; source: number | null; page: number | null; sentences?: number[];
+}
+/** `companies` is missing on answers from before the Desk answered per company. */
+export interface DeskAnswer { sentences: DeskSentence[]; calculations: DeskCalculation[]; check: { found: number; calculated: number; to_check: number }; companies?: DeskRow[] }
 /** `GET /api/desk/turns/{id}`; the backend types `sources` and `answer` as plain dicts. */
 export type DeskTurn = Omit<Served<S["DeskTurnOut"]>, "sources" | "answer"> & { sources: DeskSource[]; answer: DeskAnswer | null };
 export type AskResponse = Served<S["AskResponse"]>;
@@ -164,37 +181,9 @@ export interface RunManifest {
   error?: string | null;
 }
 
-// --- Thematic universe ---
-
-export interface ActivityDefinition {
-  activity_id: string;
-  name: string;
-  in_scope_description: string;
-  out_of_scope_description: string;
-  seed_keywords: string[];
-  core_sectors?: string[];
-  sector_codes?: unknown[];
-  source_citation?: Citation | null;
-  standards_mapping?: ActivityStandardsMapping | null;
-}
-
 export type StandardCodeMatch = Served<S["StandardCodeMatch"]>;
 
-export type AuthorityRunState = Served<S["RunState"]>;
-export type AuthorityDraft = Served<S["ThemeDefinition"]>;
-export type AuthorityRunRequest = S["AuthorityRunRequest"];
-
 export type GicsMatch = Served<S["GicsMatch"]>;
-
-export type ActivityStandardsMapping = Served<S["ActivityStandardsMapping"]>;
-
-export interface ThemeDefinition {
-  theme_id: string;
-  name: string;
-  description: string;
-  activities: ActivityDefinition[];
-  created_at: string;
-}
 
 export interface Citation {
   doc_id: string;
@@ -213,45 +202,6 @@ export interface Citation {
   match_score?: number | null;
   passage_id?: string | null;
   parser_version?: string | null;
-}
-
-export interface AgentOpinion {
-  stance: string;
-  rationale: string;
-  citations: Citation[];
-  exposure_estimate: "pure_play" | "significant" | "minor" | "none";
-}
-
-export interface IndirectExposureResult {
-  company_id: string;
-  isic_code: string;
-  isic_label?: string | null;
-  upstream_exposure: number;
-  downstream_exposure: number;
-  core_sector: boolean;
-  io_edition: string;
-  generated_at: string;
-}
-
-export interface CompanyMatch {
-  company_id: string;
-  ticker?: string | null;
-  name: string;
-  activity_id: string;
-  activity_name: string;
-  verdict: "include" | "exclude" | "uncertain";
-  exposure_estimate: "pure_play" | "significant" | "minor" | "none";
-  confidence: number;
-  calibrated_confidence?: number | null;
-  advocate?: AgentOpinion | null;
-  opposing?: AgentOpinion | null;
-  adjudicator_rationale: string;
-  citations: Citation[];
-  indirect_exposure?: IndirectExposureResult | null;
-  revenue_exposure?: RevenueExposureResult | null;
-  flagged_for_review: boolean;
-  evidence_status?: "selected" | "no_documents" | "no_matching_chunks" | "not_assessed" | null;
-  generated_at: string;
 }
 
 // GET /api/themes/runs/{run_id}/risk (theme-risk-mode): one assessment per company of a risk theme run.
@@ -273,36 +223,15 @@ export interface RiskResults {
   results: RiskAssessment[];
 }
 
-// --- Revenue/CapEx exposure resolution ---
-
-type ExposureDataSource = "catalogue" | "extracted" | "qualitative" | "unresolved";
-
-export type ActivityCatalogueMapping = Served<S["ActivityCatalogueMapping"]>;
-
-export interface MetricExposure {
-  value_pct?: number | null;
-  source: ExposureDataSource;
-  confidence: number;
-  matched_catalogue_labels: string[];
-  citation?: Citation | null;
-  notes: string;
-}
-
-export interface RevenueExposureResult {
-  activity_id: string;
-  revenue: MetricExposure;
-  capex: MetricExposure;
-  sector_relevant: boolean;
-}
-
 // --- Data-point extraction ---
 
 export type FieldDataType = "number" | "currency_amount" | "percentage" | "string" | "boolean" | "enum" | "date";
 
 export type RuleScalar = boolean | string | number;
 interface FieldRuleBase { rule_id: string; when?: RuleScalar | null }
-export type FieldRule =
-  | (FieldRuleBase & { kind: "requires"; field: string; equals: RuleScalar })
+/** The kinds with fixed inputs, which a model may suggest. */
+export type SuggestedRule =
+  | (FieldRuleBase & { kind: "requires"; field: string; equals?: RuleScalar | null })
   | (FieldRuleBase & { kind: "threshold"; conditions: { field: string; op: ">=" | "<=" | ">" | "<" | "="; value: number }[] })
   | (FieldRuleBase & { kind: "series"; field: string; years: number; trend?: "none" | "down" | "up" })
   | (FieldRuleBase & { kind: "label"; field: string; not_in: string[] })
@@ -323,11 +252,23 @@ export type FieldRule =
       factor?: number | null;
       skip_missing?: boolean;
     });
+/** One node of a formula: a field, a value, a calculation, a comparison, a statement or a function (backend/arp/core/rule_formula). */
+export interface FormulaTree {
+  field?: string; value?: RuleScalar; calc?: string; args?: FormulaTree[];
+  left?: FormulaTree; op?: string; right?: FormulaTree; all?: FormulaTree[]; any?: FormulaTree[]; not?: FormulaTree;
+  call?: string; years?: number; pct?: number; abs?: number; question?: string;
+}
+export type FormulaRule = {
+  rule_id: string; when?: null; kind: "formula"; test: FormulaTree; only_if?: FormulaTree | null; sectors?: string[];
+  if_missing?: "not_checked" | "review"; if_broken?: "review" | "note";
+  examples?: { values: Record<string, RuleScalar | number[]>; expect: "kept" | "broken" | "not_checked" }[];
+};
+export type FieldRule = SuggestedRule | FormulaRule;
 
 export type RuleSuggestions = Served<S["RuleSuggestions"]>;
 
 /** One suggested rule on the Schema screen, with the helper fields it would add (UI only, not served). */
-export interface RuleSuggestion { field_id: string; rule: FieldRule; helper_fields: FieldDefinition[] }
+export interface RuleSuggestion { field_id: string; rule: SuggestedRule; helper_fields: FieldDefinition[] }
 
 export interface FieldDefinition {
   field_id: string;
@@ -342,16 +283,24 @@ export interface FieldDefinition {
   seed_keywords: string[];
   /** The seed keywords that came from the theme graph (each is also in `seed_keywords`). */
   graph_keywords?: string[];
+  /** A passage with one of these words is never read for the field; absent when there is none. */
+  exclusion_keywords?: string[];
   search_queries?: string[];
   status?: "draft" | "released" | "retired";
   version?: number;
   effective_from?: string | null;
   rules?: FieldRule[];
   document_routing?: S["DocumentRouting"] | null;
+  applicability_rules?: S["ApplicabilityRules"] | null;
   check_config?: S["CheckConfig"];
+  /** The keys (`lib/fieldRules.ts`) of the field's rules that already apply while it is extracted. */
+  during_extraction?: string[];
   /** Confidence from which a value that passes every check is accepted without review. */
   auto_accept_min?: number;
   derived_rule?: S["DerivedRule"] | null;
+  /** XBRL concepts, tried in order before any model call. */
+  xbrl_tags?: string[];
+  high_risk?: boolean;
   computed_from?: S["ComputedFrom"] | null;
   source_field_id?: string | null;
   planned_field_id?: string | null;
@@ -378,17 +327,8 @@ export type SchemaDraft = Omit<Served<S["Draft"]>, "schema"> & { schema: DataPoi
 export type SchemaDraftRow = Served<S["DraftRow"]>;
 export type SchemaDraftKind = "criteria" | "disclosures";
 
-/** One row of `GET /api/extraction/schemas/overview`: a schema as the Definitions list shows it. */
-export interface SchemaOverviewRow {
-  schema_id: string;
-  name: string;
-  workspace: "Argus" | "R&D Lab" | "Transition";
-  latest_version: number;
-  latest_released_version: number | null;
-  state: "draft" | "released" | "read-only";
-  field_count: number;
-  read_only: boolean;
-}
+/** One row of `GET /api/extraction/schemas/overview`: a schema as the Definitions list and the Schema Workbench show it. */
+export type SchemaOverviewRow = Served<S["SchemaOverviewRow"]>;
 
 /** A company of the proposed trial sample (`GET .../trial-sample`). */
 export interface TrialCompany {
@@ -423,15 +363,14 @@ export interface SchemaRun {
   created_at: string;
 }
 
-/** `GET .../check-report`: the latest trial of a schema version. `totals`, `fields` and `reference` come once both runs are done. */
+/** `GET .../check-report`: the latest trial of a schema version. `totals`, `fields` and `reference` come once its run is done. */
 export interface CheckReport {
   trial_id: string;
   state: "running" | "failed" | "done";
   run_id: string;
-  baseline_version: number | null;
   companies: string[];
   totals?: Omit<FieldCounts, "sample">;
-  fields?: (FieldCounts & { field_id: string; name: string; warnings: string[]; baseline: FieldCounts | null })[];
+  fields?: (FieldCounts & { field_id: string; name: string; warnings: string[] })[];
   reference?: ReferenceResult;
 }
 
@@ -461,7 +400,7 @@ export interface ExtractedField {
   conflicting_sources: boolean;
   value_state?: "found" | "not_found" | "not_applicable" | "zero";
   /** Why a not-found row was not found; absent on runs from before A3. */
-  not_found_reason?: "no_passage" | "passages_silent" | "held" | "extraction_failed" | null;
+  not_found_reason?: "no_passage" | "all_excluded" | "some_excluded" | "passages_silent" | "held" | "extraction_failed" | null;
   unit?: string | null;
   canonical_value?: string | number | null;
   canonical_unit?: string | null;
@@ -479,7 +418,13 @@ export interface ExtractedField {
   route_reasons?: string[] | null;
   /** Absent on rows stored before auto-corrections. */
   corrections?: Correction[] | null;
+  /** On a fact about an object only: its type's id and its name as printed. */
+  object_type?: string | null;
+  object_name?: string | null;
 }
+
+/** A run's fields that describe an object: the name of its type, and whether its facts are for a reporting year. */
+export type ObjectFields = Record<string, { type: string; dated: boolean }>;
 
 export interface CheckResult {
   check_id: string;
@@ -488,6 +433,8 @@ export interface CheckResult {
   severity: "info" | "warn" | "block";
   detail: string;
   threshold_ref?: string | null;
+  /** Only for a formula rule with questions to the report. */
+  answers?: S["RuleQuestionAnswer"][];
 }
 
 interface HeldDocument {
@@ -575,12 +522,6 @@ export interface Walkthrough {
 // together in a single combined pass per company (they're almost always
 // wanted together, so this avoids re-fetching/re-extracting per topic) ---
 
-
-
-
-
-
-
 // --- Transition Plan Assessment (Colesanti Senni et al. 2024: "Using AI to
 // assess corporate climate transition disclosures") ---
 
@@ -588,9 +529,6 @@ export type IndicatorCategory = "target" | "governance" | "strategy" | "tracking
 export type Verdict = "YES" | "NO" | "NA";
 
 export type TransitionPlanIndicatorDef = Served<S["TransitionPlanIndicator"]>;
-
-
-
 
 // --- Review decisions (per-item audit trail; item_key granularity is
 // caller-defined, e.g. "{company_id}:{activity_id}" or "{company_id}:{field_id}") ---
@@ -708,41 +646,7 @@ export interface ItemDecisionBody {
 
 // --- Discovery ---
 
-interface DiscoveredDocument {
-  company_id: string;
-  doc_type: DocType;
-  url: string;
-  local_path?: string | null;
-  sha256?: string | null;
-  discovered_at: string;
-}
-
-export interface DiscoveryCompanyResult {
-  company_id: string;
-  name: string;
-  homepage_used?: string | null;
-  homepage_unreachable: boolean;
-  crawl_error?: string | null;
-  documents_found: DiscoveredDocument[];
-  new_events: DocumentEvent[];
-  generated_at: string;
-}
-
-interface DocumentEvent {
-  event_id: string;
-  event_type: "new_document" | "updated_document";
-  company_id: string;
-  company_name?: string | null;
-  document: DiscoveredDocument;
-  created_at: string;
-}
-
 // --- Identity resolution ---
-
-
-
-
-
 
 export type DiscoveryScheduleConfig = Served<S["DiscoveryScheduleConfig"]>;
 
@@ -772,33 +676,9 @@ export interface DriftFlag {
   reason: string;
 }
 
-// --- Taxonomy library ---
-
-export type DerivationMethod =
-  | "llm_draft"
-  | "industry_anchored"
-  | "authority_source"
-  | "etf_index_holdings"
-  | "news_transcript_mining"
-  | "empirical"
-  | "emerging_signal_discovery"
-  | "merged"
-  | "stock_inference"
-  | "manual";
-
-
 export type Taxonomy = Served<S["Taxonomy"]>;
 
-export type TaxonomyRef = Served<S["TaxonomyRef"]>;
-
 export type ActivityDuplicateCandidate = Served<S["ActivityDuplicateCandidate"]>;
-
-export type TaxonomyComparison = Served<S["TaxonomyComparison"]>;
-
-
-export type SourceCandidate = Served<S["SourceCandidate"]>;
-
-export type HoldingsOverlapResult = Served<S["HoldingsOverlapResult"]>;
 
 // --- Emerging Themes Scanner ("Tool 0") ---
 
@@ -933,7 +813,7 @@ export type MilestoneStage =
   | "commitment_made"
   | "commitment_verified";
 
-export type EscalationStage =
+type EscalationStage =
   | "private_engagement"
   | "written_escalation_to_board"
   | "escalation_to_chair"
@@ -942,12 +822,12 @@ export type EscalationStage =
   | "public_statement";
 
 type IssueStatus = "open" | "stalled" | "resolved" | "closed";
-export type IssueSeverity = "low" | "medium" | "high";
+type IssueSeverity = "low" | "medium" | "high";
 type TriggerSource = "controversy_screen" | "analyst_raised" | "sla_stall" | "monitoring_rule" | "manual";
-export type CorrespondenceType = "letter" | "call" | "meeting" | "email" | "other";
+type CorrespondenceType = "letter" | "call" | "meeting" | "email" | "other";
 type CommitmentStatus = "open" | "verified" | "missed";
 
-export type Contact = Served<S["Contact"]>;
+type Contact = Served<S["Contact"]>;
 
 interface CorrespondenceEntry {
   entry_id: string;
@@ -959,7 +839,7 @@ interface CorrespondenceEntry {
   activity_type?: string | null;
 }
 
-export interface Commitment {
+interface Commitment {
   commitment_id: string;
   text: string;
   made_at: string;
@@ -971,7 +851,7 @@ export interface Commitment {
   proof_statement?: string | null;
 }
 
-export interface Objective {
+interface Objective {
   objective_id: string;
   description: string;
   objective_type: string;
@@ -1033,67 +913,6 @@ export interface EngagementRecord {
   updated_at: string;
 }
 
-export type OrchestratorAction =
-  | "dispatch_research"
-  | "await_response"
-  | "dispatch_drafting_summary"
-  | "await_commitment_target_date"
-  | "flag_for_escalation_decision"
-  | "no_action";
-
-export interface OrchestratorDecision {
-  action: OrchestratorAction;
-  reason: string;
-}
-
-export interface ResearchDossier {
-  dossier_id: string;
-  company_id: string;
-  issue_id: string;
-  generated_at: string;
-  summary: string;
-  controversy_context: string;
-  peer_benchmark_notes: string;
-  engagement_history_summary: string;
-  recommended_contacts: string[];
-  citations: Citation[];
-  confidence: number;
-  needs_review: boolean;
-  watch_list?: WatchListEntry[];
-}
-
-interface WatchListEntry {
-  item_kind: "objective" | "commitment" | "topic";
-  item_id: string;
-  text: string;
-  proof_statement: string | null;
-  target_date: string | null;
-  status: string;
-  flag: "overdue" | "broken" | null;
-  evidence: string[];
-}
-
-export interface OutreachLetterDraft {
-  subject: string;
-  body: string;
-  recommended_recipient: string;
-  citations: Citation[];
-  /** `[...]` tokens left in the letter to fill in by hand (not citations). */
-  placeholders?: string[];
-}
-
-export interface MeetingTalkingPoints {
-  objectives: string[];
-  points: string[];
-}
-
-export interface MeetingSummaryDraft {
-  summary: string;
-  commitments_identified: string[];
-  follow_up_actions: string[];
-}
-
-
 // --- Portfolio risk & exposure monitoring ---
 
 type AggregationMetric = "market_value_sum" | "weighted_avg_datapoint" | "count";
@@ -1139,11 +958,6 @@ export type AlertRule = Served<S["AlertRule"]>;
 
 export type Alert = Served<S["Alert"]>;
 
-export interface SecurityMasterStatus {
-  issuers: number;
-  identifiers: Record<"ISIN" | "CUSIP" | "SEDOL" | "FIGI" | "LEI" | "CIK" | "PERMID", number>;
-  last_load: { status: "ok" | "failed"; detail: string; at: string; content_hash: string } | null;
-}
 export type OutputKind = "universe" | "run" | "publication" | "taxonomy";
 export interface OutputItem {
   kind: OutputKind;
@@ -1177,29 +991,6 @@ export interface DataIssue {
   ref: string;
   run_id?: string;
 }
-export interface UnmatchedSecurity {
-  holder_id: string;
-  kind: "index" | "portfolio";
-  as_of: string;
-  isin: string | null;
-  security_id: string;
-  reason: "not in security master" | "ambiguous";
-  issuer_key: string;
-  candidates: string[];
-}
-
-export interface DemoSeedSummary {
-  company_count: number;
-  security_count: number;
-  portfolio_count: number;
-  snapshot_dates: string[];
-  holding_rows: number;
-  climate_observations: number;
-  climate_mismatch_companies: string[];
-  news_items: number;
-  unresolved_security_ids: string[];
-}
-
 // --- Data library ---
 
 // From /api/runs/known-companies -- every company_id seen across a run
@@ -1249,12 +1040,6 @@ export interface CachedDocumentDetail {
   filename?: string | null;
 }
 
-export type SearchResultType = "company" | "document" | "taxonomy";
-
-export type SearchHit = Served<S["SearchHit"]>;
-
-export type SearchResponse = Served<S["SearchResponse"]>;
-
 // ---- Presentation & Reporting Tool -----------------------------------------
 
 export type AudienceLevel = "executive" | "technical" | "general";
@@ -1265,7 +1050,6 @@ export type AudienceProfile = Served<S["AudienceProfile"]>;
 export type OutputFormat = "pptx" | "pdf" | "house_deck";
 
 export type LayoutInstructions = Served<S["LayoutInstructions"]>;
-
 
 export type DatasetColumn = Served<S["DatasetColumn"]>;
 
@@ -1298,7 +1082,6 @@ export const CHART_TYPES: ChartType[] = [
 ];
 
 export type ChartSpec = Served<S["ChartSpec"]>;
-
 
 export type ContentItem = Served<S["ContentItem"]>;
 
@@ -1543,34 +1326,7 @@ export interface BarrierRefreshCoverage {
 
 // --- Decision Mechanism (scoring, ranking, tiering) ---
 
-
 export type RunScoringKind = "extraction" | "transition_plan" | "financials" | "tnfd";
-
-
-// Stewardship process page (backend/arp/stewardship/process.py)
-type MetricSource = "live" | "sample" | "portfolio" | "not_built";
-type MetricTone = "neutral" | "good" | "warn" | "bad";
-
-interface StewardshipMetric {
-  label: string;
-  value: string | number;
-  source: MetricSource;
-  tone: MetricTone;
-  hint: string | null;
-}
-
-interface EscalationDecisionItem {
-  kind: "escalation";
-  company_id: string;
-  company: string;
-  issue_id: string;
-  theme: string;
-  current: string;
-  next: string | null;
-  max_step: string;
-  promote_tier: boolean;
-  reason: string;
-}
 
 export interface StyleFlag {
   phrase: string;
@@ -1604,129 +1360,16 @@ export interface OutreachDraft {
   history: { at: string; by: string; action: string; note?: string }[];
 }
 
-interface OutreachDecisionItem {
-  kind: "outreach";
-  draft_id: string;
-  company: string;
-  theme: string;
-  type: string;
-  interaction_type: InteractionType;
-  proposed_interaction_type: InteractionType;
-  proposed_because: string;
-  text: string;
-  style_flags: StyleFlag[];
-  authors: string[];
-}
-
 export interface BlocklistEntry {
   phrase: string;
   category: string;
   suggestion?: string;
 }
 
-interface TrackedCommitment {
-  company_id: string;
-  company: string;
-  issue_id: string;
-  theme: string;
-  commitment_id: string;
-  text: string;
-  made_at: string;
-  target_date: string | null;
-  status: "open" | "verified" | "missed";
-  overdue: boolean;
-  validated_by: string | null;
-}
-
-interface CommitmentDueItem extends TrackedCommitment {
-  kind: "commitment_due";
-}
-
-export interface TrackedEngagement {
-  company_id: string;
-  company: string;
-  issue_id: string;
-  theme: string;
-  status: string;
-  step: string;
-  milestone: string;
-}
-
-export interface ClientExceptionItem {
-  kind: "client_exception";
-  stream_id: string;
-  client: string;
-  company_id: string;
-  company: string;
-  issue_id: string;
-  theme: string;
-  current: string;
-  house: string;
-  client_step: string;
-  reason: string;
-}
-
-
-interface TierChangeItem {
-  kind: "tier_change";
-  issuer_id: string;
-  company: string;
-  current: string;
-  proposed: string;
-  rule: string | null;
-  reason: string;
-}
-
-interface PolicyDifferenceItem {
-  kind: "policy_difference";
-  issue_id: string;
-  title: string;
-  difference: string;
-  changes: { field: string; house: unknown; client: unknown; direction?: string }[];
-  source: string | null;
-  question: string | null;
-  direction: string | null;
-  flags: string[];
-  votes_changed: number | null;
-  recommendation: string;
-  decision: { decision: string; decided_by: string; note?: string } | null;
-}
-
-export interface StewardshipStage {
-  id: string;
-  number: number;
-  title: string;
-  layer: "house" | "client";
-  summary: string;
-  status: "live" | "partial" | "not_built";
-  metrics: StewardshipMetric[];
-  decisions: (
-    | EscalationDecisionItem
-    | ClientExceptionItem
-    | OutreachDecisionItem
-    | CommitmentDueItem
-    | TierChangeItem
-    | PolicyDifferenceItem
-  )[];
-  details: { label: string; rows: Record<string, string | number>[] }[];
-  can_build?: boolean;
-}
-
-export interface StewardshipFlow {
-  stream: { stream_id: string; name: string; mandate?: Record<string, string> | null };
-  data_note: string;
-  stages: StewardshipStage[];
-  edges: { from: string; to: string; label?: string }[];
-}
-
-
 // Stage studios: versioned house policies (backend/arp/stewardship/policies.py)
 export type StewardPolicyId = "monitoring_rules" | "coverage_rules" | "escalation_rules" | "phrase_blocklist" | "house_voting" | "priority_weights";
 
 // The stewardship workbench (backend/arp/schemas/worklist.py)
-export type Worklist = Served<S["Worklist"]>;
-export type WorklistRow = Served<S["WorklistRow"]>;
-export type WorklistScope = Served<S["WorklistScope"]>;
 export type WorkProgramme = Served<S["Programme"]>;
 export type ProgrammeDetail = Served<S["ProgrammeDetail"]>;
 export type PortfolioGroup = Served<S["PortfolioGroup"]>;
@@ -1752,22 +1395,6 @@ export interface StewardPolicyInfo {
   versions: PolicyVersionMeta[];
   activations: PolicyActivation[];
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 export type ExtractionProfile = "custom" | "transition_plan";
 
@@ -1864,28 +1491,6 @@ export interface RowError {
   column: string | null;
   message: string;
 }
-export interface IntakeResult {
-  status: "written" | "unchanged";
-  revision: number;
-  rows: number;
-  unresolved: string[];
-}
-
-export interface UnifiedTrigger {
-  trigger_id: string;
-  source: "risk_alert" | "stewardship";
-  issuer_id: string;
-  type: string;
-  theme: string;
-  severity: "low" | "medium" | "high";
-  reason: string;
-  status: "open" | "acknowledged" | "resolved";
-  first_seen_month: string;
-  is_new: boolean;
-  rule: string;
-  demo: boolean; // raised by demo votes alone, as the last monthly run said
-  company: string;
-}
 
 // Universe workbench (wire format mirrors backend arp/api/routers/universe_workbench.py)
 interface WorkbenchMapping {
@@ -1928,9 +1533,7 @@ export interface WorkbenchResponse {
 // One-company view (backend arp/db/company_view.py)
 export type CompanyFactStatus = "auto_accepted" | "approved" | "edited" | "pending_review" | "held";
 
-
 export type CompanySearchHit = Served<S["CompanySearchHit"]>;
-
 
 export type CompanySummary = Served<S["CompanySummary"]>;
 
@@ -1955,18 +1558,11 @@ export interface CompanyFactRow {
 // `company_id`: For the raw-file route, in the document registry's original case.
 export type FactCitation = Served<S["CitationOut"]>;
 
-
-
-
 export type FactVersion = Served<S["FactVersion"]>;
 
 export type FactTrail = Served<S["FactTrail"]>;
 
-
 export type TransitionShare = Served<S["ShareOut"]>;
-
-
-
 
 type TransitionCapex = Served<S["CapexOut"]>;
 
@@ -2084,32 +1680,20 @@ export type TransitionComparison = Served<S["ComparisonOut"]>;
 export type TransitionAssumption = Served<S["AssumptionOut"]>;
 export type TransitionScenario = Served<S["ScenarioOut"]>;
 
-/** GET /api/themes/runs/{run_id}/layers: theme exposure layers, computed on read. */
-export type ThemeLayerRow = Served<S["ThemeLayerRow"]>;
-
-export type ThemeLayers = Served<S["ThemeLayers"]>;
-export type RunQuality = Served<S["RunQuality"]>;
-
-/** /api/value-chain: the input-output explorer. */
-export type VcStatus = Served<S["ValueChainStatus"]>;
-export type VcNodeRef = Served<S["ValueChainNodeRef"]>;
-export type VcSearch = Served<S["ValueChainSearch"]>;
-export type VcLink = Served<S["ValueChainLink"]>;
-export type VcNode = Served<S["ValueChainNode"]>;
-export type VcTreeNode = Served<S["ValueChainTreeNode"]>;
-export type VcTree = Served<S["ValueChainTree"]>;
-export type VcFootprint = Served<S["ValueChainFootprint"]>;
-export type VcQuantityShock = Served<S["ValueChainQuantityShock"]>;
-export type VcPriceShock = Served<S["ValueChainPriceShock"]>;
-export type VcMaterialFootprint = Served<S["ValueChainMaterialFootprint"]>;
-export type VcMaterialTree = Served<S["ValueChainMaterialTree"]>;
-export type VcMaterialTreeNode = Served<S["ValueChainMaterialTreeNode"]>;
-export type VcLinks = Served<S["ValueChainLinks"]>;
-export type VcLinkRuleIn = S["LinkRuleIn"];
-export type VcPortfolio = Served<S["ValueChainPortfolio"]>;
-export type VcSector = Served<S["Sector"]>;
-export type VcExposure = Served<S["Exposure"]>;
-export type VcRoutes = Served<S["RevenueRoutes"]>;
-export type VcRecipe = Served<S["RecipeOut"]>;
-export type VcRecipeList = Served<S["RecipeList"]>;
-export type VcRecipeIn = S["RecipeIn"];
+export type OntologyActionReceipt = {
+  action_id: string;
+  action_kind: string;
+  status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "EXECUTED" | "FAILED";
+  target_entity_kind: string;
+  target_entity_id: string;
+  company_id: string | null;
+  rationale: string;
+  payload: Record<string, unknown>;
+  evidence_ids?: string[];
+  skill_id?: string | null;
+  proposed_by: string;
+  proposed_at: string;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  decision_note?: string | null;
+};

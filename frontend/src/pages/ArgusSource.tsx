@@ -1,9 +1,11 @@
+import { fieldTitle } from "../lib/fieldNames";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { PdfPageView } from "../components/PdfPageView";
 import { reviewHref } from "../lib/argusFlow";
 import { ZOOM } from "../lib/pageZoom";
 import type { ArgusFlow as Flow, ItemContext, ItemPassages, ItemSource } from "../types";
+import { apiMessage } from "../lib/apiError";
 
 /** The passage as the list shows it: "p. 102 · score 0.91 · used". */
 export const passageLabel = (p: { page: number; score: number | null; used: boolean }) =>
@@ -47,12 +49,12 @@ export function ArgusSource({ flow, itemKey, run }: { flow: Flow; itemKey: strin
 
   useEffect(() => {
     let live = true;
-    api.getItemContext(runId, itemKey).then((c) => live && setCtx(c), (e: Error) => live && setError(e.message));
+    api.getItemContext(runId, itemKey).then((c) => live && setCtx(c), (e: Error) => live && setError(apiMessage(e)));
     api.getItemPassages(runId, itemKey).then((p) => {
       if (!live) return;
       setFound(p);
       setPage(p.used_page ?? p.passages[0]?.page ?? 1);
-    }, (e: Error) => live && setError(e.message));
+    }, (e: Error) => live && setError(apiMessage(e)));
     return () => {
       live = false;
     };
@@ -61,7 +63,7 @@ export function ArgusSource({ flow, itemKey, run }: { flow: Flow; itemKey: strin
   useEffect(() => {
     if (!docId || showPage) return;
     let live = true;
-    api.getItemSource(runId, itemKey, docId, page).then((t) => live && setText(t), (e: Error) => live && setError(e.message));
+    api.getItemSource(runId, itemKey, docId, page).then((t) => live && setText(t), (e: Error) => live && setError(apiMessage(e)));
     return () => {
       live = false;
     };
@@ -88,7 +90,7 @@ export function ArgusSource({ flow, itemKey, run }: { flow: Flow; itemKey: strin
   }, [runId, itemKey, docId, query]);
 
   const back = <a className="argus-detail-back" href={reviewHref(runId, itemKey)}>← Value</a>;
-  if (error || !found || !ctx) return <section className="argus-source-page-view" aria-label="Source"><p>{back}</p><p className={error ? "error-text" : "muted"} role={error ? "alert" : "status"}>{error || "Loading…"}</p></section>;
+  if (error || !found || !ctx) return <section className="argus-source-page-view" aria-label="Source"><p>{back}</p><p className={error ? "error-text" : "muted loading"} role={error ? "alert" : "status"}>{error || "Loading…"}</p></section>;
   const company = flow.companies.find((c) => c.company_id === ctx.item.payload.company_id)?.name ?? "";
   const period = ctx.value?.period_end;
 
@@ -104,7 +106,7 @@ export function ArgusSource({ flow, itemKey, run }: { flow: Flow; itemKey: strin
       <div className="argus-detail-bar">
         {back}
         <span className="argus-detail-sep" aria-hidden="true">|</span>
-        <span className="argus-detail-crumb">{company} / <strong>{ctx.value?.field_name ?? itemKey}</strong>{period ? ` · ${period}` : ""} / {found.title ?? found.source_filename}</span>
+        <span className="argus-detail-crumb">{company} / <strong>{ctx.value ? fieldTitle(ctx.value.field_name) : itemKey}</strong>{period ? ` · ${period}` : ""} / {found.title ?? found.source_filename}</span>
       </div>
       <div className="argus-source-grid">
         <aside className="argus-source-list" aria-label="Passages found">
@@ -147,7 +149,7 @@ export function ArgusSource({ flow, itemKey, run }: { flow: Flow; itemKey: strin
             />
           ) : (
             <pre className="argus-source-page" style={{ fontSize: `${zoom / 100}em` }} aria-label={`Page ${page}`}>
-              {text && text.page === page ? <Marked text={text.page_text} q={query} current={matches[at]?.page === page ? onPage : null} /> : "Loading…"}
+              {text && text.page === page ? <Marked text={text.page_text} q={query} current={matches[at]?.page === page ? onPage : null} /> : <span className="loading">Loading…</span>}
             </pre>
           )}
         </div>

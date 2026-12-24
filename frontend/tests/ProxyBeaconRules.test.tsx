@@ -8,10 +8,13 @@ import { createQueryClient } from "../src/lib/queryClient";
 import * as reviewer from "../src/lib/reviewer";
 import { ProxyBeacon } from "../src/features/stewardiq/proxybeacon/ProxyBeacon";
 import { checkedByRules, conditionText, usedParameters } from "../src/features/stewardiq/proxybeacon/guidelines";
+import { policiesApi } from "../src/features/stewardiq/proxybeacon/policies";
 import { votesApi, type Guidelines, type Rule } from "../src/features/stewardiq/proxybeacon/votes";
 import { canLeave } from "../src/lib/leaveGuard";
 import { PanelShowContext, PanelShownContext } from "../src/lib/contextPanel";
 import { WithPanel } from "./panelHarness";
+
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); }; // jsdom has none
 
 const ATTENDANCE: Rule = {
   rule_id: "board.attendance", issue_id: "board.attendance", level: "house", kinds: ["director_election"], roles: [],
@@ -51,9 +54,6 @@ const CHECK = {
 function mount(stored: object = NONE, as: { user_id: string; name: string; role: "viewer" | "analyst" | "approver" } = ME, withRules = false, shell?: ReactElement) {
   vi.spyOn(reviewer, "useMe").mockReturnValue(as);
   vi.spyOn(votesApi, "meetings").mockResolvedValue([]);
-  vi.spyOn(votesApi, "check").mockResolvedValue({ source: "npx", frozen_meetings: 0, reopened_meetings: 0, policy_versions: [], checked: 0, agreement_pct: null, not_checkable: 0, disagreements: [], by_class: {} } as never);
-  vi.spyOn(votesApi, "significant").mockResolvedValue([] as never);
-  vi.spyOn(votesApi, "readiness").mockResolvedValue({ meetings: 0, items: 0, ready: 0, ready_pct: null, late: 0, automatic: { items: 0, ready: 0 }, specialist: { items: 0, ready: 0 }, target_pct: 95 });
   vi.spyOn(votesApi, "providers").mockResolvedValue([]);
   vi.spyOn(votesApi, "policy").mockResolvedValue(stored as never);
   vi.spyOn(votesApi, "catalogue").mockResolvedValue({ categories: ["board"], issues: [
@@ -63,7 +63,7 @@ function mount(stored: object = NONE, as: { user_id: string; name: string; role:
   vi.spyOn(votesApi, "version").mockResolvedValue(STARTER);
   vi.spyOn(votesApi, "rulesStarter").mockResolvedValue(STARTER);
   vi.spyOn(votesApi, "rulesCheck").mockResolvedValue(CHECK as never);
-  const page = <WithPanel><ProxyBeacon sub="policy" search="" /></WithPanel>;
+  const page = <WithPanel><ProxyBeacon sub="policy" search="?view=guidelines" /></WithPanel>;
   return render(<QueryClientProvider client={createQueryClient()}><MemoryRouter>{shell ? cloneElement(shell, {}, page) : page}</MemoryRouter></QueryClientProvider>);
 }
 afterEach(() => {
@@ -101,6 +101,18 @@ describe("Rules view", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save as version" }));
     await waitFor(() => expect(saveVersion).toHaveBeenCalled());
     expect(saveVersion.mock.calls[0][0].rules![0].on_missing).toBe("against");
+  });
+
+  it("saves the rules of an own policy from the version that is open, so that the server can refuse an outdated one", async () => {
+    const save = vi.spyOn(policiesApi, "save").mockRejectedValue(new Error("409: Version 3 of this policy was saved after you opened version 1"));
+    mount(NONE, ME, true);
+    vi.spyOn(votesApi, "newestWithRules").mockResolvedValue({ version: 1, content: { ...STARTER, name: "Strict board" } });
+    await open();
+    await pickRule("board.attendance");
+    fireEvent.change(within(panel()).getByLabelText("On missing"), { target: { value: "against" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save as version" }));
+    expect(await screen.findByText(/Version 3 of this policy was saved/)).toBeTruthy();
+    expect(save.mock.calls[0][0]).toMatchObject({ name: "Strict board", from_version: 1, limits: {} });
   });
 
   it("shows a viewer the newest version with rules, read-only", async () => {
@@ -172,12 +184,14 @@ describe("Rules view", () => {
     mount(WITH, ME, true);
     await open();
     fireEvent.click(await screen.findByRole("button", { name: "New rule" }));
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     fireEvent.click(screen.getByRole("button", { name: "What-If Simulator" }));
+    expect(screen.getByRole("dialog", { name: "Discard your changes?" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Rules" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "What-If Simulator" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(await screen.findByText("Thresholds")).toBeTruthy();
-    expect(confirm).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -357,10 +371,10 @@ describe("Rules view, editing", () => {
     expect(canLeave()).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Run all tests" }));
     fireEvent.change(within(panel()).getByLabelText("On missing"), { target: { value: "against" } });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     expect(canLeave()).toBe(false);
-    expect(canLeave()).toBe(true);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("dialog", { name: "Discard your changes?" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(canLeave()).toBe(false);
     finish(CHECK);
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryAllByText(/tests pass/)).toHaveLength(0);
@@ -383,13 +397,13 @@ describe("Guidelines with rules", () => {
     const nested = { ...STARTER, positions: [{ ...STARTER.positions[0], parameters: { markets_with_higher_threshold: { EU: 40 }, other: { EU: 1 } } }],
       rules: [{ ...ATTENDANCE, fires_if: { fact: "attendance_pct", op: "<", value: { param: "markets_with_higher_threshold.EU" } } }] };
     mount({ ...WITH, active: nested }, ME, true);
-    expect(await screen.findByText(/other \{"EU":1\} \(Not used by a rule\)/)).toBeTruthy();
-    expect(screen.queryByText(/markets_with_higher_threshold \{"EU":40\} \(Not used/)).toBeNull();
+    expect(await screen.findByText(/Other: EU 1 \(Not used by a rule\)/)).toBeTruthy();
+    expect(screen.queryByText(/Markets with higher threshold: EU 40 \(Not used/)).toBeNull();
   });
 
   it("marks parameters no rule reads, counts positions with a rule and hides the live check", async () => {
     mount(WITH, ME, true);
-    expect(await screen.findByText(/max_mandates_non_executive 5 \(Not used by a rule\)/)).toBeTruthy();
+    expect(await screen.findByText(/Max mandates non executive: 5 \(Not used by a rule\)/)).toBeTruthy();
     expect(screen.queryByText(/min_attendance_pct 75 \(Not used/)).toBeNull();
     expect(screen.getByText(/2 have a rule\./)).toBeTruthy();
     fireEvent.click(screen.getByText("Attendance"));

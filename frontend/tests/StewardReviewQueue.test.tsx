@@ -11,14 +11,14 @@ import { StewardReviewQueue } from "../src/features/stewardiq/review/StewardRevi
 import { beaconWaiting, kindLine, mayPress, needsLine, stagedLine, type ReviewItem, type ReviewQueue } from "../src/features/stewardiq/review/review";
 
 const item = (over: Partial<ReviewItem>): ReviewItem => ({
-  kind: "outreach_draft", ref: "drf_1", title: "letter on climate", company: "Test Corp", staged_by: "analyst1", staged_at: "2026-12-12T09:00:00Z",
+  kind: "outreach_draft", ref: "drf_1", engagement_id: "iss_1", title: "letter on climate", company: "Test Corp", staged_by: "analyst1", staged_at: "2026-12-12T09:00:00Z",
   authors: ["analyst1"], mandate_id: null, category_label: null, ...over,
 });
 const OVERRIDE = item({ kind: "vote_override", ref: "vrec_6", title: "Item 6 Approve Reverse Stock Split: refer → against", authors: ["analyst1", "analyst2"] });
 const VERSION = item({ kind: "guideline_version", ref: "1", title: "Voting guidelines version 1", company: null, staged_by: "approver1", authors: ["approver1"] });
 const EXCEPTION = item({ kind: "client_exception", ref: "cexc_1", title: "exclusion list · Nordic", company: "Alpha AG", mandate_id: "nordic" });
 const TRIAGE = item({ kind: "triage_item", ref: "commitment:cm1", title: "Broken commitment: Publish a target", staged_at: null, category_label: "Broken commitment" });
-const QUEUE: ReviewQueue = { items: [item({}), OVERRIDE, VERSION, EXCEPTION, TRIAGE], ballots: 4 };
+const QUEUE: ReviewQueue = { items: [item({}), OVERRIDE, VERSION, EXCEPTION, TRIAGE], ballots: 4, to_decide: 1 };
 const as = (user_id: string, role: "viewer" | "analyst" | "approver") => ({ user_id, name: user_id, role });
 
 function mount(me: ReturnType<typeof as>, queue = QUEUE) {
@@ -53,6 +53,10 @@ describe("review helpers", () => {
     expect(needsLine(VERSION, as("analyst2", "analyst"))).toBe("Needs an approver");
     expect(needsLine(VERSION, null)).toBe("Needs an approver");
     expect(needsLine(item({}), as("approver2", "approver"))).toBeNull();
+    const dev = { ...as("approver1", "approver"), approves_own: true }; // signed in without a token: works alone
+    expect(mayPress(VERSION, "Activate", dev)).toBe(true);
+    expect(needsLine(VERSION, dev)).toBeNull();
+    expect(mayPress({ ...VERSION, kind: "triage_item" }, "Ratify", dev)).toBe(true);
   });
 });
 
@@ -63,18 +67,24 @@ const open = (title: string) => {
 };
 
 describe("Review Queue page", () => {
+  it("does not speak of a second person to the dev sign-in", async () => {
+    mount({ ...as("dev", "approver"), approves_own: true }, { items: [], ballots: 0, to_decide: 0 });
+    expect(await screen.findByText("Nothing waits for approval.")).toBeTruthy();
+  });
+
   it("lists the rows with the head, the count and the ProxyBeacon line, and opens one in the panel", async () => {
     mount(as("approver2", "approver"));
-    expect(await screen.findByRole("heading", { name: /StewardIQ \/ Review Queue/i, level: 1 })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Review Queue", level: 1 })).toBeTruthy();
     expect(await screen.findByText("Awaiting review (5)")).toBeTruthy();
     expect(screen.getByText("Vote override")).toBeTruthy();
     expect(screen.getByText("Item 6 Approve Reverse Stock Split: refer → against")).toBeTruthy();
     expect(screen.getByText("Alpha AG")).toBeTruthy();
     expect(screen.getByText("Broken commitment")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "3 recommendations wait in ProxyBeacon" }).getAttribute("href")).toBe("#/proxybeacon");
-    expect(screen.queryByRole("link", { name: "Open in Drafting" })).toBeNull();
+    expect(screen.getByRole("link", { name: "3 recommendations wait in Proxy Desk" }).getAttribute("href")).toBe("#/proxybeacon");
+    expect(document.querySelector(".rq-beacon")!.textContent).toContain("1 to decide · 2 to confirm");
+    expect(screen.queryByRole("link", { name: "Read the letter" })).toBeNull();
     const panel = open("letter on climate");
-    expect(panel.getByRole("link", { name: "Open in Drafting" }).getAttribute("href")).toBe("#/stewardship/drafting");
+    expect(panel.getByRole("link", { name: "Read the letter" }).getAttribute("href")).toBe("#/engagements/iss_1/letter");
     expect(panel.getByText("Outreach draft · Test Corp")).toBeTruthy();
     expect(screen.getAllByText("letter on climate").length).toBe(2); // the row and the panel's head
   });
@@ -87,8 +97,16 @@ describe("Review Queue page", () => {
     expect(verbs(OVERRIDE.title)).toEqual(["Approve", "Reject"]);
     expect(verbs(VERSION.title)).toEqual(["Activate"]);
     expect(verbs(EXCEPTION.title)).toEqual(["Adopt", "Decline"]);
-    expect(verbs(TRIAGE.title)).toEqual(["Ratify"]);
+    expect(verbs("Publish a target")).toEqual(["Ratify"]);
     expect(screen.queryByText(/Needs an approver other/)).toBeNull();
+  });
+
+  it("links a guidelines version to its rules and its backtest", async () => {
+    mount(as("approver2", "approver"));
+    await screen.findByText("Awaiting review (5)");
+    const panel = open("Voting guidelines version 1");
+    expect(panel.getByRole("link", { name: "Read its rules" }).getAttribute("href")).toBe("#/proxybeacon/policy?view=rules&version=1");
+    expect(panel.getByRole("link", { name: "See the backtest" }).getAttribute("href")).toBe("#/proxybeacon/policy?view=seasons");
   });
 
   it("says who is needed instead of a button", async () => {
@@ -107,7 +125,7 @@ describe("Review Queue page", () => {
 
   it("keeps Reject for an approver who did not request the override", async () => {
     const evaluated = item({ ...OVERRIDE, authors: ["analyst1", "approver1"] });
-    mount(as("approver1", "approver"), { items: [evaluated], ballots: 1 });
+    mount(as("approver1", "approver"), { items: [evaluated], ballots: 1, to_decide: 0 });
     await screen.findByText(evaluated.title);
     const panel = open(evaluated.title);
     expect(panel.queryByRole("button", { name: "Approve" })).toBeNull();
@@ -131,9 +149,9 @@ describe("Review Queue page", () => {
   });
 
   it("says when nothing waits", async () => {
-    mount(as("approver2", "approver"), { items: [], ballots: 1 });
+    mount(as("approver2", "approver"), { items: [], ballots: 1, to_decide: 0 });
     expect(await screen.findByText("Awaiting review (0)")).toBeTruthy();
     expect(screen.getByText("Nothing waits for a second person.")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "1 recommendation waits in ProxyBeacon" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "1 recommendation waits in Proxy Desk" })).toBeTruthy();
   });
 });

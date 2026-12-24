@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import AliasChoices, Field, IPvAnyNetwork, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from arp.core.fixed_model import refuse_latest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -72,7 +74,7 @@ class Settings(BaseSettings):
     )
     llm_model: str = Field(default="gemini-3.8-flash")
     llm_verifier_model: str = Field(
-        default="gemini-4-argon",
+        default="gemini-helium",
         description="Model used for every independent Verifier/Kritiker call (extraction, financials), "
         "deliberately different from llm_model. An extractor and a verifier that run on the same model can "
         "repeat the same failure mode instead of catching it -- correlated errors the Advocate/Opposing/"
@@ -180,6 +182,29 @@ class Settings(BaseSettings):
     news_api_url: str = "https://api.refinitiv.com"  # Refinitiv Data Platform; ARP_NEWS_API_URL (portfolio/news/api_source.py)
     news_api_client_id: str | None = None  # RDP service account, ARP_NEWS_API_CLIENT_ID
     news_api_client_secret: str | None = None  # ARP_NEWS_API_CLIENT_SECRET: never logged or stored in a load detail
+    # The engagement tracker control (spec outlook-tracker-control, docs/OUTLOOK_ALADDIN.md). Outlook: an app sign-in at Microsoft Graph.
+    outlook_tenant_id: str | None = None
+    outlook_client_id: str | None = None
+    outlook_client_secret: str | None = None
+    outlook_mailbox: str | None = Field(default=None, description="The mailbox whose calendar holds the engagement meetings.")
+    outlook_sender: str | None = Field(default=None, description="The mailbox that sends the reminders; unset: outlook_mailbox.")
+    outlook_graph_url: str = "https://graph.microsoft.com/v1.0"
+    outlook_login_url: str = "https://login.microsoftonline.com"
+    aladdin_url: str | None = Field(default=None, description="Our Aladdin address, https://<client>.blackrock.com. Keep the real one in .env only.")
+    aladdin_api: Literal["research_notes", "engagements"] = Field(default="research_notes", description="Which Investment Research API holds the entries.")
+    aladdin_api_key: str | None = None
+    aladdin_client_id: str | None = Field(default=None, description="Sign-in by OAuth client credentials; else aladdin_username.")
+    aladdin_client_secret: str | None = None
+    aladdin_token_url: str | None = Field(default=None, description="Unset: <aladdin_url>/api/oauth2/default/v1/token.")
+    aladdin_username: str | None = None
+    aladdin_password: str | None = None
+    aladdin_filter: list[str] = Field(default=[], description="Which entries are engagements, in Aladdin's filter language, as a JSON list.")
+    aladdin_date_field: str | None = Field(default=None, description="The custom field of a research note that holds the day of the meeting.")
+    aladdin_template_id: str | None = Field(default=None, description="Template of a new entry: an id for research notes, a name for engagements.")
+    aladdin_template_version: int = 1
+    aladdin_category: str | None = None
+    aladdin_permission_groups: list[str] = Field(default=[], description="Who may read a new entry, as a JSON list.")
+    app_url: str | None = Field(default=None, description="Where people open ARP; the reminders link to it.")
     publishing_schedule_enabled: bool = Field(default=False)  # daily re-ground sample
     publish_state_dir: Path = REPO_ROOT / "data" / "publish"
     reground_sample_size: int = Field(default=20, ge=0)
@@ -319,21 +344,6 @@ class Settings(BaseSettings):
         default=30, ge=5, le=200,
         description="How many top fused passages the evidence service's rerank stage (evidence_profile=rerank) sees.",
     )
-    retrieval_field_query_enabled: bool = Field(
-        default=False,
-        description="Extraction fields rank embeddings and the reranker against the field's name, description and "
-        "instructions instead of the keywords; BM25 keeps the keywords (arp/extraction/field_graph.py).",
-    )
-    rerank_small_pieces_enabled: bool = Field(
-        default=False,
-        description="With small_to_big_enabled: the reranker scores each parent's best piece (at most "
-        "small_chunk_chars characters) instead of the whole parent; the parents are still returned.",
-    )
-    evidence_overlap_removal_enabled: bool = Field(
-        default=False,
-        description="A passage is not sent when a better-ranked sent passage of the same document covers at least "
-        "80 % of its characters (arp/retrieval/select_evidence.py).",
-    )
     embed_model: Literal["minilm", "e5-large", "bge-m3", "gemini"] = Field(
         default="minilm",
         description="Embedder of hybrid retrieval's vector ranking. e5-large and bge-m3 run only on arp-models "
@@ -391,6 +401,12 @@ class Settings(BaseSettings):
         default=None, description="Absolute path to the arp-client service-account JSON key."
     )
     evidence_max_chunks: int = Field(default=12, description="Chunks of evidence handed to the extractor per field.")
+    evidence_reading: Literal["passages", "pages"] = Field(
+        default="passages",
+        description="What the extractor, verifier and adjudicator read: the best passages, or the whole pages they stand "
+        "on, each as text and image (arp/extraction/page_evidence.py).",
+    )
+    evidence_max_pages: int = Field(default=6, ge=1, le=20, description="Pages per field when evidence_reading is pages.")
     evidence_profile: Literal["fulltext", "lean", "rerank"] = Field(
         default="lean",
         description="Stages of the evidence service (arp/retrieval/evidence.py): fulltext = section map + Postgres "
@@ -778,6 +794,11 @@ class Settings(BaseSettings):
     @property
     def gemini_available(self) -> bool:
         return self.gemini_use_vertex or bool(self.gemini_api_key) or bool(self.gemini_token_provider)
+
+    @model_validator(mode="after")
+    def _fixed_model_versions(self) -> "Settings":
+        refuse_latest(getattr(self, name) for name in type(self).model_fields if name.endswith("_model"))
+        return self
 
     @model_validator(mode="after")
     def _heartbeat_inside_lease(self) -> "Settings":

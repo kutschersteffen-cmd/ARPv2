@@ -70,7 +70,7 @@ describe("Issuer 360", () => {
     window.location.hash = "#/issuer360";
     show([]);
     expect(await screen.findByText("None yet.")).toBeTruthy();
-    expect((await screen.findByRole("heading", { level: 1 })).textContent).toMatch(/StewardIQ \/ Issuer 360/i);
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Issuer 360");
     expect(window.location.hash).toBe("#/issuer360");
   });
 
@@ -81,10 +81,10 @@ describe("Issuer 360", () => {
     expect(screen.getByText("Companies (0)")).toBeTruthy();
   });
 
-  it("links ProxyDesk's company view by the registry name, not the dossier row's", async () => {
+  it("links Proxy Desk's company view by the registry name, not the dossier row's", async () => {
     stub({ issuers: [issuer(U, "TEST CORP", 1)] });
     show([U]);
-    const link = await screen.findByRole("link", { name: "ProxyDesk Company Analysis" });
+    const link = await screen.findByRole("link", { name: "Proxy Desk Company Analysis" });
     await vi.waitFor(() => expect(link.getAttribute("href")).toBe("#/proxybeacon/analytics?view=company&company=Test%20Corporation"));
   });
 
@@ -111,15 +111,15 @@ describe("Issuer 360", () => {
     expect(within(engaged).getByText("Engaged")).toBeTruthy();
   });
 
-  it("shows the votes to decide from the waiting counts, amber when above 0", async () => {
+  it("shows the votes waiting from the waiting counts, amber when above 0", async () => {
     stub({ issuers: [issuer(U, "Test Corp", 1)] });
     show([U]);
-    const value = (await screen.findByText("votes to decide")).previousElementSibling!;
+    const value = (await screen.findByText("votes waiting")).previousElementSibling!;
     await vi.waitFor(() => expect(value.textContent).toBe("2"));
     expect(value.className).toContain("i360-amber");
   });
 
-  it("shows the dossier sections, the item table and the link to ProxyBeacon (AC-79, AC-83b)", async () => {
+  it("shows the dossier sections, the item table and the link to Proxy Desk (AC-79, AC-83b)", async () => {
     stub({ issuers: [issuer(U, "Test Corp", 1)] });
     show([U]);
     expect(await screen.findByRole("heading", { level: 2, name: "Test Corp" })).toBeTruthy();
@@ -130,7 +130,7 @@ describe("Issuer 360", () => {
     expect(rows).toHaveLength(3);
     expect(within(rows[1]).getByText("against")).toBeTruthy();
     expect(within(rows[2]).getByText("Not evaluated")).toBeTruthy();
-    expect(within(meetings).getByRole("link", { name: "Open in ProxyBeacon" }).getAttribute("href")).toBe("#/proxybeacon?meeting=M1");
+    expect(within(meetings).getByRole("link", { name: "Open in Proxy Desk" }).getAttribute("href")).toBe("#/proxybeacon?meeting=M1");
     const commitments = screen.getByRole("heading", { name: "Commitments" }).closest("section")!;
     expect(within(commitments).getByText("1 open · 0 fulfilled · 0 broken")).toBeTruthy();
     expect(within(screen.getByRole("heading", { name: "Votes filed" }).closest("section")!).getAllByRole("row")).toHaveLength(2);
@@ -167,5 +167,14 @@ describe("Issuer 360", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Stage gap briefing" }));
     await vi.waitFor(() => expect(names).toEqual(["Test Corp briefing.md"]));
     click.mockRestore();
+  });
+
+  it("says why a briefing could not be made, without the status code", async () => {
+    const answer = stub({ issuers: [issuer(U, "Test Corp", 1)] });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => (urlOf(input).includes("/brief") ? json({ detail: "The store is down" }, 500) : answer(input)));
+    show([U]);
+    fireEvent.click(await screen.findByRole("button", { name: "Stage gap briefing" }));
+    expect(await screen.findByText(/The store is down/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("500:");
   });
 });

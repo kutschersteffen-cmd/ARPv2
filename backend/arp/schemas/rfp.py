@@ -53,8 +53,13 @@ class RfpDocumentEdit(BaseModel):
     priority: int | None = Field(default=None, ge=1)
 
 
+class RfpFigureRow(BaseModel):
+    label: str
+    value: str
+
+
 class RfpSourceOut(BaseModel):
-    kind: Literal["entry", "document"]  # a source stored before kinds existed is an entry
+    kind: Literal["entry", "document", "figure", "case_study"]  # a source stored before kinds existed is an entry
     entry_id: int | None = None
     entry_question: str | None = None
     quote: str
@@ -66,6 +71,21 @@ class RfpSourceOut(BaseModel):
     title: str | None = None
     priority: int | None = None
     page: int | None = None  # where a document quote starts; null for Word
+    # kind `figure`: one group of StewardIQ figures of one day; `label`, `value`, `of` (the target) and `rows` are the texts shown
+    figure: str | None = None
+    year: int | None = None
+    label: str | None = None
+    value: str | None = None
+    of: str | None = None
+    as_of: str | None = None
+    simulated: bool | None = None
+    rows: list[RfpFigureRow] | None = None
+    # kind `case_study`: a released version of a case study; `title` and `quote` are shown, `slot` is `named` or `anonymous`
+    issue_id: str | None = None
+    company_id: str | None = None
+    slot: str | None = None
+    released_at: str | None = None
+    withdrawn: bool | None = None  # the cited version is gone and an edit was saved
 
 
 class RfpSegment(BaseModel):
@@ -100,6 +120,7 @@ class RfpProjectSummary(BaseModel):
     not_located: int
     question_count: int
     approved_count: int
+    decided_count: int  # approved or left blank
 
 
 class RfpRange(BaseModel):
@@ -110,7 +131,7 @@ class RfpRange(BaseModel):
 class RfpProjectOut(RfpProjectSummary):
     questions: list[RfpQuestionOut]
     answered_count: int  # questions whose status is not `no source`
-    open_count: int  # questions the running job has not finished
+    open_count: int  # questions the running job has not finished and that have no answer yet
     not_checked: list[RfpRange]  # parts of the file the model has not read
 
 
@@ -124,6 +145,35 @@ class RfpAssigneeIn(BaseModel):
 
 class RfpApproveIn(BaseModel):
     confirmed_flags: list[str] = Field(default_factory=list)
+    seen_answer: str | None = None  # the answer the approver read; 409 when the question has another one by now
+
+
+class RfpCaseStudyOut(BaseModel):
+    """The version of a released case study that RFP answers use; `text` is what `Insert as draft` puts into the answer."""
+
+    issue_id: str
+    title: str
+    slot: str
+    released_at: str
+    content_sha256: str
+    text: str
+
+
+class RfpEngagementOut(BaseModel):
+    company_id: str
+    issue_id: str
+    theme: str
+
+
+class RfpCaseStudiesOut(BaseModel):
+    released: list[RfpCaseStudyOut]
+    engagements: list[RfpEngagementOut]
+
+
+class RfpCaseStudyIn(BaseModel):
+    issue_id: str
+    content_sha256: str
+    seen_answer: str  # the answer the person saw; 409 when the question has another one by now
 
 
 class RfpApproveUnchangedIn(BaseModel):
@@ -138,5 +188,5 @@ class RfpApproveUnchangedOut(BaseModel):
 
 
 class RfpAutofillIn(BaseModel):
-    include_live_stewardship: bool = False
+    include_live_stewardship: bool = Field(False, deprecated=True)  # ignored: figures are always offered by the words of the question
     only_not_checked: bool = False  # read only the parts of the file not read before, and draft only what that finds

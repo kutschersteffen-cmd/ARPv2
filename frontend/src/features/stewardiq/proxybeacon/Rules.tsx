@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import { setLeaveGuard } from "../../../lib/leaveGuard";
+import { DISCARD, useConfirm } from "../../../lib/useConfirm";
+import { useLeaveQuestion } from "../../../lib/useLeaveQuestion";
 import { useRowPick, useShowPanel, type PanelSelection } from "../../../lib/contextPanel";
-import { conditionText, LEAVE } from "./guidelines";
+import { conditionText } from "./guidelines";
+import { policiesApi, policyKeys, rulesPath } from "./policies";
 import { RuleForm } from "./RuleForm";
 import { errorDetail, voteKeys, votesApi, type Guidelines, type PolicyState, type Rule, type RuleTest, type RulesCheck } from "./votes";
+import { LoadError } from "../../../components/LoadError";
 
 /** What a rule applies to, in words: kinds, roles, markets, sectors and dates. */
 const appliesTo = (r: Rule): string =>
@@ -19,41 +24,44 @@ const uniqueId = (rules: Rule[], base: string): string => {
 };
 
 export type RulesViewProps = {
-  policy: PolicyState; canWrite: boolean; categories: string[]; categoryOf: (issueId: string) => string | undefined;
+  policy: PolicyState; initialVersion?: number | null; canWrite: boolean; categories: string[]; categoryOf: (issueId: string) => string | undefined;
   onSelection: (s: PanelSelection | null) => void; onDirty: (dirty: boolean) => void; dirty: boolean;
 };
 
 /** The third view of `#/proxybeacon/policy`: the rules of one guideline version, a table and a form per rule. */
-export function RulesView({ policy, canWrite, categories, categoryOf, onSelection, onDirty, dirty }: RulesViewProps) {
+export function RulesView({ policy, initialVersion = null, canWrite, categories, categoryOf, onSelection, onDirty, dirty }: RulesViewProps) {
   const versions = useMemo(() => policy.versions.map((v) => v.version).filter((v) => v > 0), [policy.versions]);
   const newest = useQuery({ queryKey: [...voteKeys.policy, "rules-newest", versions.join(",")], queryFn: () => votesApi.newestWithRules(versions) });
-  const [picked, setPicked] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number | null>(initialVersion || null); // version 0, the bundled draft, has no rules
   const [starter, setStarter] = useState<Guidelines | null>(null);
   const chosen = useQuery({ queryKey: [...voteKeys.policy, "version", picked], queryFn: () => votesApi.version(picked ?? 0), enabled: picked != null });
   const facts = useQuery({ queryKey: [...voteKeys.policy, "rule-facts"], queryFn: votesApi.rulesFacts });
   const loadStarter = useMutation({ mutationFn: votesApi.rulesStarter, onSuccess: setStarter });
   const qc = useQueryClient();
+  const navigate = useNavigate();
 
   const factMap = useMemo(() => new Map((facts.data ?? []).map((f) => [f.key, f])), [facts.data]);
   const version = starter ? null : picked ?? newest.data?.version ?? null;
   const content = starter ?? (picked != null ? chosen.data : newest.data?.content) ?? null;
-  const leave = () => !dirty || window.confirm(LEAVE);
+  const { ask, dialog } = useConfirm();
   const pickVersion = (v: number) => {
-    if (!leave()) return;
-    onDirty(false);
-    setStarter(null);
-    setPicked(v);
+    const go = () => { onDirty(false); setStarter(null); setPicked(v); };
+    if (dirty) ask(DISCARD, go);
+    else go();
   };
-  const saved = (v: number) => {
+  const saved = (v: number, own: boolean) => {
     setStarter(null);
     setPicked(v);
+    qc.removeQueries({ queryKey: policyKeys.list }); // read again before it is shown: the old list does not know the new version
     void qc.invalidateQueries({ queryKey: voteKeys.policy });
+    if (own) navigate(rulesPath(v), { replace: true }); // "Back to the policy" goes to the version of the address
   };
 
-  if (newest.isError || facts.isError) return <p className="error-text" role="alert">The rules could not be loaded: {errorDetail(newest.error ?? facts.error)}</p>;
-  if (newest.isPending || facts.isPending || (picked != null && chosen.isPending)) return <p className="muted">Loading the rules…</p>;
+  if (newest.isError || facts.isError) return <LoadError what="The rules" error={newest.error ?? facts.error} />;
+  if (newest.isPending || facts.isPending || (picked != null && chosen.isPending)) return <p className="muted loading">Loading the rules…</p>;
   return (
     <>
+      {dialog}
       <div className="pb-bar2">
         {versions.length > 0 && (
           <div className="pb-field">
@@ -74,7 +82,7 @@ export function RulesView({ policy, canWrite, categories, categoryOf, onSelectio
         <section aria-label="No rules yet">
           <p>{content ? `Version ${picked} has no rules.` : "No version has rules yet."} The draft rules cover all 46 draft positions, each with tests, and are not an approved house policy.</p>
           {canWrite
-            ? <button type="button" disabled={loadStarter.isPending} onClick={() => loadStarter.mutate()}>Start from the draft rules</button>
+            ? <button type="button" disabled={loadStarter.isPending} aria-busy={loadStarter.isPending} onClick={() => loadStarter.mutate()}>Start from the draft rules</button>
             : <p className="muted">An analyst can start from the draft rules.</p>}
           {loadStarter.isError && <p className="error-text" role="alert">{errorDetail(loadStarter.error)}</p>}
         </section>
@@ -85,7 +93,7 @@ export function RulesView({ policy, canWrite, categories, categoryOf, onSelectio
 
 type EditorProps = {
   initial: Guidelines; version: number | null; startsDirty: boolean; canWrite: boolean; factMap: Parameters<typeof RuleForm>[0]["facts"];
-  categories: string[]; categoryOf: (issueId: string) => string | undefined; onSaved: (version: number) => void;
+  categories: string[]; categoryOf: (issueId: string) => string | undefined; onSaved: (version: number, own: boolean) => void;
   onDirty: (dirty: boolean) => void; onSelection: (s: PanelSelection | null) => void;
 };
 
@@ -101,7 +109,16 @@ function RulesEditor({ initial, version, startsDirty, canWrite, factMap, categor
   });
   const pick = useRowPick();
   const showPanel = useShowPanel();
-  const save = useMutation({ mutationFn: (d: Guidelines) => votesApi.saveVersion(d), onSuccess: ({ version: v }) => { setDirty(false); onDirty(false); onSaved(v); } });
+  const save = useMutation({
+    // An own policy is saved as one, so that the server refuses it when somebody saved a newer version meanwhile.
+    mutationFn: async (d: Guidelines) => (d.name && version !== null ? policiesApi.save({ name: d.name, from_version: version, limits: {}, content: d }) : (await votesApi.saveVersion(d)).version),
+    onSuccess: (v, d) => {
+      setLeaveGuard(null); // nothing is lost any more
+      setDirty(false);
+      onDirty(false);
+      onSaved(v, !!d.name && version !== null);
+    },
+  });
   const rules = useMemo(() => doc.rules ?? [], [doc.rules]);
   const tests = useMemo(() => doc.tests ?? [], [doc.tests]);
   const rule = rules.find((r) => r.rule_id === selected) ?? null;
@@ -109,13 +126,7 @@ function RulesEditor({ initial, version, startsDirty, canWrite, factMap, categor
   useEffect(() => {
     onDirty(startsDirty);
   }, [startsDirty, onDirty]);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    setLeaveGuard(() => window.confirm(LEAVE)); // the app asks before it shows another screen (the sidebar, the palette, back)
-    return () => { window.removeEventListener("beforeunload", warn); setLeaveGuard(null); };
-  }, [dirty]);
+  const { question } = useLeaveQuestion(dirty, () => onDirty(false)); // before another screen (the sidebar, the palette, back)
 
   const { mutate, isPending: running } = run;
   const runCheck = useCallback((d: Guidelines) => mutate({ doc: d, at: edits.current }), [mutate]);
@@ -161,11 +172,12 @@ function RulesEditor({ initial, version, startsDirty, canWrite, factMap, categor
   const byCategory = [...categories, ""].map((c) => [c, rules.filter((r) => (categoryOf(r.issue_id) ?? "") === c)] as const).filter(([, list]) => list.length > 0);
   return (
     <>
+      {question}
       <p>{version == null ? "Draft rules, not saved." : `Version ${version}.`} {rules.length} rules, {tests.length} tests.{dirty ? " Unsaved changes." : ""}</p>
       <div className="pb-bar2">
         {canWrite && <button type="button" className="secondary" onClick={newRule}>New rule</button>}
-        <button type="button" className="secondary" disabled={!canWrite || running} onClick={() => runCheck(doc)}>Run all tests</button>
-        {canWrite && <button type="button" disabled={save.isPending} onClick={() => save.mutate(doc)}>Save as version</button>}
+        <button type="button" className="secondary" disabled={!canWrite || running} aria-busy={running} onClick={() => runCheck(doc)}>Run all tests</button>
+        {canWrite && <button type="button" disabled={save.isPending} aria-busy={save.isPending} onClick={() => save.mutate(doc)}>Save as version</button>}
         {check && <span role="status">{check.errors.length > 0 ? `${check.errors.length} errors` : `${check.tests.filter((t) => t.ok).length} of ${check.tests.length} tests pass`}</span>}
         {(run.error ?? save.error) && <span className="error-text" role="alert">{errorDetail(run.error ?? save.error)}</span>}
       </div>

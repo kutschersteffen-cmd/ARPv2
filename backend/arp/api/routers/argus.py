@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from anyio import from_thread
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
@@ -48,8 +50,14 @@ from arp.db.runs import RunStore
 from arp.db.session import require_dsn, transaction
 from arp.discovery.identity_pipeline import enriched_universe
 from arp.discovery.pipeline import create_discovery_run
+from arp.domains.argus.companies import CompanyList, HeldCompany, company_lists, held_companies, list_members, register_refs
+from arp.domains.argus.projects import readiness, rules
+from arp.domains.argus.projects.model import ReviewRules
+from arp.domains.argus.projects.runs import only_run
+from arp.domains.argus.projects.store import Invalid
 from arp.domains.transition.public import RULEBOOK_SCHEMA_ID
 from arp.extraction.model_roles import ModelRole, model_roles
+from arp.extraction.run_rules import RunFieldRules, RunRules
 from arp.ingestion.edgar import EdgarDocumentSource
 from arp.ingestion.registry import (
     KEPT_NAMES,
@@ -92,6 +100,8 @@ class FlowList(BaseModel):
 
 
 class FlowPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    companies_confirmed: bool | None = None
     identity_run_id: str | None = None
     reporting_year: int | None = Field(default=None, ge=1990, le=2100)
     source: Literal["upload", "import", "filings", "filings_web"] | None = None
@@ -119,6 +129,8 @@ class CompanyInput(BaseModel):
 class AddCompanies(BaseModel):
     universe_path: str | None = None
     company: CompanyInput | None = None
+    company_ids: list[UUID] = Field(default_factory=list, max_length=MAX_COMPANIES, description="Companies picked from `GET /api/argus/held-companies`.")
+    list_id: str | None = Field(default=None, description="An index or a portfolio of `GET /api/argus/company-lists`: all its companies.")
 
 
 class FindDocuments(BaseModel):
@@ -424,8 +436,32 @@ def _replace(flow: ArgusFlow, index: int, new: CompanyRef) -> None:
         flow.repeat.pop(old, None)
 
 
+def _rules_kept(flow: ArgusFlow, to: SchemaChoice | None, settings: Settings) -> tuple[dict, dict | None]:
+    """The flow's own rules after its schema changed to `to`: another version of the same schema keeps those of the fields it
+    still has and can take; another schema has other fields, so nothing is kept."""
+    was = flow.schema_choice
+    if not (flow.field_rules or flow.review_rules) or not (was and to and to.schema_id and to.version and was.schema_id == to.schema_id):
+        return {}, None
+    try:
+        schema = SchemaRegistry(settings.postgres_dsn).get(to.schema_id, to.version)
+    except KeyError:
+        return {}, None
+    kept: dict = {}
+    for field_id, change in flow.field_rules.items():
+        try:
+            rules.apply_rules(schema, {field_id: change})
+        except Invalid:
+            continue
+        kept[field_id] = change
+    ids = {f.field_id for f in schema.fields}
+    review = flow.review_rules and flow.review_rules | {"always_review_fields": [i for i in flow.review_rules.get("always_review_fields", []) if i in ids]}
+    return kept, review if review and any(review.values()) else None
+
+
 @router.patch("/flows/{flow_id}", dependencies=[Depends(require_role("analyst"))])
-def patch_flow(flow_id: str, req: FlowPatch, store: FlowStore = Depends(get_flow_store), view: Viewer = Depends()) -> ArgusFlowView:
+def patch_flow(
+    flow_id: str, req: FlowPatch, store: FlowStore = Depends(get_flow_store), settings: Settings = Depends(settings_dep), view: Viewer = Depends(),
+) -> ArgusFlowView:
     changes = req.model_dump(exclude_unset=True)
     if req.repeat:
         flow = store.get(flow_id)
@@ -438,9 +474,13 @@ def patch_flow(flow_id: str, req: FlowPatch, store: FlowStore = Depends(get_flow
                 if v is not None:
                     f.step = max(f.step, v)  # step is the furthest reached
             elif k in ("schema_choice", "settings"):
+                if k == "schema_choice" and f.schema_choice != req.schema_choice:
+                    f.field_rules, f.review_rules = _rules_kept(f, req.schema_choice, settings)
                 setattr(f, k, getattr(req, k) if v is not None else (FlowSettings() if k == "settings" else None))
             elif k == "repeat":
                 f.repeat = v or {}
+            elif k == "name":
+                f.name = (v or "").strip() or None
             else:
                 setattr(f, k, v)
 
@@ -453,6 +493,57 @@ def patch_flow(flow_id: str, req: FlowPatch, store: FlowStore = Depends(get_flow
 
         flow = store.update(flow_id, unkeep)
     return view(flow, count_pages="step" not in changes)
+
+
+class FlowRules(rules.RulesBody):
+    review: ReviewRules = ReviewRules()
+
+
+@router.put("/flows/{flow_id}/rules", dependencies=[Depends(require_role("analyst"))])
+def save_flow_rules(
+    flow_id: str, body: FlowRules, store: FlowStore = Depends(get_flow_store), settings: Settings = Depends(settings_dep),
+    view: Viewer = Depends(),
+) -> ArgusFlowView:
+    """Replaces the rules this extraction uses instead of its schema's own. The saved schema does not change."""
+    flow = store.get(flow_id)
+    if flow is None:
+        raise HTTPException(404, "Extraction not found")
+    if flow.project_id:
+        raise HTTPException(409, "This extraction uses its project's rules. Change them in the project.")
+    choice = flow.schema_choice
+    if choice is None or not choice.schema_id or not choice.version:
+        raise HTTPException(409, "Choose a schema first.")
+    try:
+        schema = SchemaRegistry(settings.postgres_dsn).get(choice.schema_id, choice.version)
+        rules.apply_rules(schema, body.fields)
+    except KeyError:
+        raise HTTPException(400, "That schema version does not exist.") from None
+    except Invalid as exc:
+        raise HTTPException(400, str(exc)) from exc
+    unknown = set(body.review.always_review_fields) - {f.field_id for f in schema.fields}
+    if unknown:
+        raise HTTPException(400, f"The schema has no field {', '.join(sorted(unknown))}.")
+    review = body.review.model_dump(include={"sample_pct", "always_review_fields"})
+
+    def apply(f: ArgusFlow) -> None:
+        if f.run_id:
+            raise HTTPException(409, "This extraction has started. Make a new one to use other rules.")
+        if f.schema_choice != choice:
+            raise HTTPException(409, "The schema changed meanwhile. Reload and save again.")
+        f.field_rules = {i: c.model_dump(mode="json", exclude_none=False) for i, c in body.fields.items()}
+        f.review_rules = review if any(review.values()) else None
+
+    return view(store.update(flow_id, apply))
+
+
+def _run_rules(flow: ArgusFlow, schema: DataPointSchema) -> RunRules | None:
+    """The flow's own rules in full, for the run; None when it uses the schema's."""
+    if not flow.field_rules and not flow.review_rules:
+        return None
+    changed = rules.apply_rules(schema, flow.field_rules)
+    return RunRules(review=flow.review_rules, fields={
+        f.field_id: RunFieldRules(check_config=f.check_config, auto_accept_min=f.auto_accept_min, rules=f.rules)
+        for f in changed.fields if f.field_id in flow.field_rules})
 
 
 @router.post("/flows/{flow_id}/documents/find", dependencies=[Depends(require_role("analyst"))])
@@ -774,18 +865,23 @@ async def start_flow(
         body, only = start_request(flow, files, view.repeats(flow, files), schema, chosen, by_reference=by_reference)
     except StartError as exc:
         raise HTTPException(400, str(exc)) from exc
-    if flow.project_id and body.get("profile_params"):  # the project as it was when the flow was made
+    if flow.project_id and body.get("profile_params"):  # the project as it was when the flow was made; the not-ready fields as they are now
+        review = await asyncio.to_thread(readiness.with_not_ready, flow.project_review, flow.project_id, flow.project_addon, run_store, schema)
         body["profile_params"]["project"] = {"project_id": flow.project_id, "project_rev": flow.project_rev,
-                                             "project_review": flow.project_review, "project_addon": flow.project_addon}
+                                             "project_review": review, "project_addon": flow.project_addon}
 
-    _claim_start(store, flow)
-    try:
-        started = await extraction.start_with_files(  # the kept files are in the run's folder before its job is queued
-            extraction.StartRequest(**body), settings, run_store, principal,
-            {ONLY_DOCUMENTS: {k: sorted(v) for k, v in only.items()}, KEPT_NAMES: json.dumps(kept_names(files))})
-    except BaseException:
-        store.update(flow_id, lambda f: setattr(f, "starting", False))
-        raise
+    if schema and not flow.project_id:
+        body["run_rules"] = _run_rules(flow, schema)
+
+    with only_run(flow.project_id, flow.project_addon, run_store) if flow.project_id else nullcontext():
+        _claim_start(store, flow)
+        try:
+            started = await extraction.start_with_files(  # the kept files are in the run's folder before its job is queued
+                extraction.StartRequest(**body), settings, run_store, principal,
+                {ONLY_DOCUMENTS: {k: sorted(v) for k, v in only.items()}, KEPT_NAMES: json.dumps(kept_names(files))})
+        except BaseException:
+            store.update(flow_id, lambda f: setattr(f, "starting", False))
+            raise
 
     def apply(f: ArgusFlow) -> None:
         f.run_id, f.step, f.starting = started["run_id"], max(f.step, 4), False
@@ -813,6 +909,7 @@ def _add(flow_id: str, rows: list[dict], ticker_problems: dict[int, str], store:
         if not f.companies:
             f.started_from = started_from
         add_companies(f, companies)
+        f.companies_confirmed = False  # a changed list is confirmed again
         f.problems.update({c.company_id: why for c, why in registered if c is not None and why and not c.entity_id})
 
     return view(store.update(flow_id, apply))
@@ -850,6 +947,7 @@ def edit_company(
         except Refused as exc:
             raise HTTPException(exc.status, exc.detail) from exc
         _replace(f, index, new)
+        f.companies_confirmed = False
         if ticker_problem and not new.entity_id:
             f.problems[new.company_id] = ticker_problem
 
@@ -866,6 +964,7 @@ def remove_company(
     def apply(f: ArgusFlow) -> None:
         _unstarted(f, company_id)
         f.companies = [c for c in f.companies if c.company_id != company_id]
+        f.companies_confirmed = False
         f.decisions = {k: v for k, v in f.decisions.items() if k not in gone}
         f.skipped_uploads = [s for s in f.skipped_uploads if s.company_id != company_id]
         f.repeat.pop(company_id, None)
@@ -889,11 +988,50 @@ async def upload_companies(
     return _add(flow_id, rows, await ticker_ciks(rows, edgar), store, settings, view, "Upload")
 
 
+@router.get("/held-companies", dependencies=[Depends(current_user)])
+def list_held_companies(settings: Settings = Depends(settings_dep)) -> list[HeldCompany]:
+    """The companies step 1 offers: those in at least one portfolio."""
+    with transaction(require_dsn(settings)) as session:
+        return held_companies(session)
+
+
+@router.get("/company-lists", dependencies=[Depends(current_user)])
+def list_company_lists(settings: Settings = Depends(settings_dep)) -> list[CompanyList]:
+    """The indices and portfolios whose companies step 1 can add together."""
+    with transaction(require_dsn(settings)) as session:
+        return company_lists(session)
+
+
+def _add_held(flow_id: str, req: AddCompanies, store: FlowStore, settings: Settings, view: Viewer) -> ArgusFlowView:
+    """Adds companies the user picked from the portfolios, or a whole index or portfolio. They are in the register already, so none needs matching."""
+    _unstarted(store.get(flow_id))
+    with transaction(require_dsn(settings)) as session:
+        ids = req.company_ids
+        if req.list_id:
+            ids = list_members(session, req.list_id)
+            if not ids:
+                raise HTTPException(400, "That index or portfolio has no companies.")
+        elif not {c.id for c in held_companies(session)}.issuperset(ids):
+            raise HTTPException(400, "Pick companies that are in a portfolio.")
+        companies = register_refs(session, ids)
+
+    def apply(f: ArgusFlow) -> None:
+        _unstarted(f)
+        if not f.companies:
+            f.started_from = "Portfolios"
+        add_companies(f, companies)
+        f.companies_confirmed = False
+
+    return view(store.update(flow_id, apply))
+
+
 @router.post("/flows/{flow_id}/companies", dependencies=[Depends(require_role("analyst"))])
 def add_flow_companies(
     flow_id: str, req: AddCompanies, store: FlowStore = Depends(get_flow_store), settings: Settings = Depends(settings_dep),
     edgar: EdgarDocumentSource = Depends(get_edgar_source), view: Viewer = Depends(),
 ) -> ArgusFlowView:
+    if req.company_ids or req.list_id:
+        return _add_held(flow_id, req, store, settings, view)
     rows: list[dict] = []
     if req.company:
         rows.append(req.company.model_dump(exclude_none=True))

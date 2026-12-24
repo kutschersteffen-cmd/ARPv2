@@ -120,7 +120,7 @@ filter are OR-ed, different filters AND-ed. The same filters select the same ite
 - `GET /votes/export?format=csv|xlsx` → all matching items with the columns above; `categories` joined with `;`, `meeting_date` as
   `YYYY-MM-DD`, booleans `true`/`false`, null empty. Text cells pass `arp.core.csv_safe.csv_text` in both formats (XLSX
   also strips control characters that openpyxl refuses). The header row is the item field names above, in that order.
-  XLSX has one sheet `Votes`. More than 100,000 matches: 422
+  XLSX has one sheet `Votes`. More than 250,000 matches: 422
   `Too many rows to export; narrow the filters.`
 
 ### Screen: `#/proxybeacon/analytics?view=overview|company|benchmark|categories`
@@ -216,13 +216,13 @@ Rows about F pass `source=vds`, so other votes in the database do not count. No 
 | AC-20 | F loaded | Same with `format=xlsx` | 200; a workbook with one sheet `Votes`, a header and 6 rows; that cell is the string `'=HYPERLINK(1)`, not a formula | holdout |
 | AC-21 | Any | `GET /votes/export?format=pptx` | 422 | holdout |
 | AC-22 | No signed-in user | Each of the three routes | 401 | unit |
-| AC-23 | 100,001 matching items | `GET /votes/export?format=csv` | 422 with `Too many rows to export; narrow the filters.` | unit |
+| AC-23 | 250,001 matching items | `GET /votes/export?format=csv` | 422 with `Too many rows to export; narrow the filters.` | unit |
 | AC-24 | An item with decisions `for` (`decision_id` `a`, not against) and `against` (`b`, against) | stats and `GET /votes` | 1 item, 1 voted, 1 against management; `vote` `against` | unit |
 | AC-25 | F and any other votes stored | `GET /votes/stats?group_by=year` and `POST /api/semantic/query/votes` `{"summary_only":true}` | `totals.items` = `summary.total_items`; `totals.against_management` = `summary.against_management_count` | holdout |
-| AC-26 | App started by `e2e_stack.sh up` (N-PX votes loaded), no `vds` rows | Open each of the four views | Overview shows Items 61,964; each view shows data or `Pick a company.` within 2 s; no console error | evaluator |
-| AC-27 | Same app | On `Categories` click a category; switch `Benchmark` between region, sector and company | The vote lines all carry that category; each benchmark table is sorted by `against_pct`, highest first | evaluator |
-| AC-28 | F loaded. Journey | Open `#/proxybeacon/analytics`; choose source `vds`; click `Company`; type `Alpha`, pick `Alpha AG`; reload | Before the pick: `Pick a company.` and no figures. After: Items 4, Against management 3. After the reload: the same company and figures | holdout |
-| AC-29 | F loaded. Journey | On Overview choose source `vds`, tick `Against management only`, click `Download CSV` | The screen shows Items 3; the file has 3 data rows | holdout |
+| ~~AC-26~~ | ~~App started by `e2e_stack.sh up` (N-PX votes loaded), no `vds` rows~~ | ~~Open each of the four views~~ | Retired with the new Voting Analytics: replaced by AC-61 of `voting-dashboards` | evaluator |
+| ~~AC-27~~ | ~~Same app~~ | ~~On `Categories` click a category; switch `Benchmark` between region, sector and company~~ | Retired with the new Voting Analytics: replaced by AC-82 and AC-86 of `voting-dashboards` | evaluator |
+| ~~AC-28~~ | ~~F loaded. Journey~~ | ~~Open `#/proxybeacon/analytics`; choose source `vds`; click `Company`; type `Alpha`, pick `Alpha AG`; reload~~ | Retired with the new Voting Analytics: replaced by AC-77 of `voting-dashboards` | holdout |
+| ~~AC-29~~ | ~~F loaded. Journey~~ | ~~On Overview choose source `vds`, tick `Against management only`, click `Download CSV`~~ | Retired with the new Voting Analytics: replaced by AC-55 and AC-118 of `voting-dashboards` | holdout |
 | AC-30 | A database with no votes | Open any of the four views | `No voting data is loaded.` and no figures | unit |
 | AC-31 | Same app, Issuer 360 dossier of `Nucor Corporation` open | Click the header link to ProxyDesk | The Company view opens with `Nucor Corporation` picked and its figures shown | evaluator |
 | AC-32 | Analytics screen | Look for dashboard, widget, fund-group, PowerPoint, Word, PDF or split-vote controls | None exists | evaluator |
@@ -240,6 +240,33 @@ Rows about F pass `source=vds`, so other votes in the database do not count. No 
 Must not change: AC-9, AC-37, AC-38, AC-39.
 
 In AC-11..AC-24 and AC-41, `/votes...` means `/api/stewardship/voting/votes...`.
+
+## Amendment 23 December 2026: the index fund's filing is a benchmark only
+
+The owner decided on 23 December: the filed votes of the index fund (`npx_urth_demo`) stay, only as a benchmark. Our own
+figures, reports and research use our own votes (`vds`). `arp stewardship load-npx` stays.
+
+- **Research** (facts, recommendations, sign-off) belongs to our own meeting. `arp voting load-demo` attaches facts to the
+  `vds` meeting of the ISIN and day, and to another source's meeting only when there is no `vds` one. Provider files too.
+- **Proxy Desk lists** (`GET /meetings`, meetings to load research for) leave out filed meetings once any `vds` meeting is
+  stored, except filed meetings that still carry research in `GET /meetings`.
+- **Backtests over seasons** evaluate only our own meetings once both sources are stored.
+- **Compared with the index fund** (`npx` in the season backtest and the shadow comparison, `fund` in the policy
+  comparison): for an item of our own meeting, the vote on the item of the same name at the filed meeting of the same ISIN
+  and day. No such meeting, two of them, or a name that is not unique: the item is not compared.
+- **Previous meeting** in an item's dossier: our own, never the filed one, when the item is at a meeting of ours.
+- Where only the index fund voted, Ask and the company page's meeting list still show its votes, labelled as the fund's.
+- The voting season report, company brief, company report, fact sheet, issuer dossier and company ledger follow in the PRs
+  of the app check (#1020 and the next one).
+
+| ID | Given | When | Then | Check |
+|---|---|---|---|---|
+| AC-43 | A `vds` and an `npx_urth_demo` meeting with ISIN I on day D | `arp voting load-demo` with a fact for I and D | The fact is on the `vds` meeting; the filed one has none | holdout |
+| AC-44 | Only the `npx_urth_demo` meeting | Same | The fact is on the filed meeting | holdout |
+| AC-45 | As AC-43, no research | `GET /meetings?status=all` | Lists the `vds` meeting, not the filed one; without any `vds` meeting it lists the filed one | holdout |
+| AC-46 | As AC-43; item "Elect Director Ann Lee" voted `for` in `vds`, "DIRECTOR: Ann Lee" voted `against` in the filing; research on the `vds` meeting | `POST /comparisons` with `against: "fund"` | The item's `vote` is `against`; with `against: "own"` it is `for` | holdout |
+| AC-47 | As AC-46 | `POST /backtests` for the season with `vote_source: "npx"` | `items` counts only the `vds` items; `vs_votes` compares with `against` | holdout |
+| AC-48 | The e2e stack | Proxy Desk, research of Nucor 14 May 2026 | 10 items numbered 1.1 to 1.8, 2 and 3, with our own votes beside the recommendations | evaluator |
 
 ## Open risks
 

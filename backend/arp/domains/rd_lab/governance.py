@@ -124,7 +124,7 @@ def _update_from(ws: ThemeWorkspace, expected_version: int, **changes: Any) -> T
 def back_to_draft(ws: ThemeWorkspace) -> dict[str, Any]:
     """The fields that send an in-review workspace back to draft: a change after the submit must be submitted again, so a
     ratification always covers what the other person submitted."""
-    return {"lifecycle_state": "draft", "submitted_by": None} if ws.lifecycle_state == "in_review" else {}
+    return {"lifecycle_state": "draft", "submitted_by": None, "submitted_ratings": None} if ws.lifecycle_state == "in_review" else {}
 
 
 def record_override(
@@ -160,12 +160,18 @@ def record_override(
     )
 
 
+def return_to_draft(store: ThemeWorkspaceStore, ws: ThemeWorkspace, *, actor: str) -> ThemeWorkspace:
+    """An in-review workspace goes back to draft: taken back by the submitter or sent back by the reviewer."""
+    return store.save(ws.taxonomy_id, _update_from(ws, ws.version, **back_to_draft(ws)), updated_by=actor)
+
+
 def submit_for_review(
     store: ThemeWorkspaceStore,
     taxonomy_id: str,
     req: SubmitReviewRequest,
     *,
     actor: str,
+    ratings: list[dict[str, Any]] | None = None,
 ) -> ThemeWorkspace:
     """Transition `draft -> in_review`; refuses 0-company themes (AC-11, AC-12)."""
     ws = store.get(taxonomy_id)
@@ -178,7 +184,7 @@ def submit_for_review(
         )
     return store.save(
         taxonomy_id,
-        _update_from(ws, req.expected_version, lifecycle_state="in_review", submitted_by=actor),
+        _update_from(ws, req.expected_version, lifecycle_state="in_review", submitted_by=actor, submitted_ratings=ratings),
         updated_by=actor,
     )
 
@@ -190,6 +196,7 @@ def ratify_workspace(
     req: RatifyWorkspaceRequest,
     *,
     approver_id: str,
+    approves_own: bool = False,
 ) -> ThemeWorkspace:
     """Four-Eyes ratification (`in_review -> ratified`) + immutable version snapshot (AC-11, AC-12)."""
     ws = store.get(taxonomy_id)
@@ -200,7 +207,7 @@ def ratify_workspace(
             f"Workspace must be in 'in_review' state before ratification (current: '{ws.lifecycle_state}').",
             status_code=409,
         )
-    if ws.submitted_by and ws.submitted_by == approver_id:
+    if ws.submitted_by and ws.submitted_by == approver_id and not approves_own:
         raise GovernanceError(
             "Four-eyes violation: approver cannot ratify a workspace they submitted.",
             status_code=403,
@@ -243,6 +250,7 @@ def fork_draft(
             submitted_by=None,
             ratified_by=None,
             ratified_at=None,
+            submitted_ratings=None,
         ),
         updated_by=actor,
     )

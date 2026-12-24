@@ -18,6 +18,8 @@ on:
       - "backend/arp/llm/**"
       - "backend/arp/platform/llm/**"
       - "backend/arp/golden_set/**"
+      - "backend/arp/core/rule_formula/**"
+      - "backend/tests/golden/rule_questions/**"
       - "backend/arp/grounding.py"
       - "backend/arp/config.py"
       - "backend/arp/transition_barrier/extraction.py"
@@ -37,6 +39,8 @@ on:
       - "backend/arp/stewardship/voting*"
       - "backend/arp/domains/stewardiq/vote_facts.py"
       - "backend/tests/golden/proxy_governance_facts/**"
+      - "backend/arp/presets/company_profile.py"
+      - "backend/tests/golden/company_profile/**"
       - "backend/arp/agent_board/**"
       - "backend/tests/golden/board.jsonl"
       - "backend/arp/agent/**"
@@ -104,7 +108,7 @@ jobs:
           if [ -n "$ask" ]; then echo "ask=true" >>"$GITHUB_OUTPUT"; else echo "ask=false" >>"$GITHUB_OUTPUT"; fi
           gate=$(git diff --name-only "origin/$BASE...HEAD" -- arp/extraction/evidence_gate.py)
           if [ -n "$gate" ]; then echo "gate=true" >>"$GITHUB_OUTPUT"; else echo "gate=false" >>"$GITHUB_OUTPUT"; fi
-          other=$(git diff --name-only "origin/$BASE...HEAD" -- arp/extraction arp/llm arp/platform/llm arp/golden_set arp/grounding.py arp/transition_barrier/extraction.py arp/transition_barrier/golden.py arp/transition_barrier/fetching.py arp/transition_data/rule_book.py arp/transition_barrier/data tests/golden/transition_barrier arp/rfp arp/research/authority_taxonomy tests/golden/authority_taxonomy tests/golden/schema_from_document arp/research/taxonomy_schema.py tests/golden/stage_evidence arp/stewardship/voting.py arp/domains/stewardiq/vote_facts.py tests/golden/proxy_governance_facts arp/refine tests/golden/refine arp/agent_board tests/golden/board.jsonl arp/agent arp/platform/agent tests/golden/explore.jsonl tests/golden/ask.jsonl tests/golden/ask_loop.jsonl ../sandbox arp/domains/transition/research.py arp/domains/transition/research_golden.py tests/golden/transition_intel)
+          other=$(git diff --name-only "origin/$BASE...HEAD" -- arp/extraction arp/llm arp/platform/llm arp/golden_set arp/core/rule_formula tests/golden/rule_questions arp/grounding.py arp/transition_barrier/extraction.py arp/transition_barrier/golden.py arp/transition_barrier/fetching.py arp/transition_data/rule_book.py arp/transition_barrier/data tests/golden/transition_barrier arp/rfp arp/research/authority_taxonomy tests/golden/authority_taxonomy tests/golden/schema_from_document arp/research/taxonomy_schema.py tests/golden/stage_evidence arp/stewardship/voting.py arp/domains/stewardiq/vote_facts.py tests/golden/proxy_governance_facts arp/presets/company_profile.py tests/golden/company_profile arp/refine tests/golden/refine arp/agent_board tests/golden/board.jsonl arp/agent arp/platform/agent tests/golden/explore.jsonl tests/golden/ask.jsonl tests/golden/ask_loop.jsonl ../sandbox arp/domains/transition/research.py arp/domains/transition/research_golden.py tests/golden/transition_intel)
           model=$(git diff -U0 "origin/$BASE...HEAD" -- arp/config.py | grep -E '^[+-] .*(llm_|_api_key|grounding_|confidence_review)' || true)
           if [ -n "$other$model" ]; then echo "run=true" >>"$GITHUB_OUTPUT"; else echo "run=false" >>"$GITHUB_OUTPUT"; echo "Only unrelated config.py lines changed; golden set not needed."; fi
 
@@ -128,7 +132,7 @@ jobs:
 
       - name: Set up Python
         if: steps.key.outputs.present == 'true'
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
           cache: "pip"
@@ -136,7 +140,7 @@ jobs:
 
       - name: Set up Node (the exploration golden set starts sandbox/)
         if: steps.key.outputs.present == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -315,6 +319,15 @@ jobs:
           set -o pipefail
           arp golden-set precision --schema-file tests/golden/stage_evidence/schema.json --cases tests/golden/stage_evidence/cases.json --documents-dir tests/golden/stage_evidence/documents --min-precision 0.9 | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Run the questions of formula rules
+        # spec rule-formulas AC-68
+        if: ${{ !cancelled() && steps.key.outputs.present == 'true' }}
+        env:
+          ARP_ANTHROPIC_API_KEY: ${{ secrets.ARP_ANTHROPIC_API_KEY }}
+        run: |
+          set -o pipefail
+          arp golden-set rule-questions --cases tests/golden/rule_questions/cases.jsonl --min-correct 0.9 | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Run the proxy-governance-facts golden cases
         if: ${{ !cancelled() && steps.key.outputs.present == 'true' }}
         env:
@@ -322,3 +335,11 @@ jobs:
         run: |
           set -o pipefail
           arp golden-set precision --schema-file tests/golden/proxy_governance_facts/schema.json --cases tests/golden/proxy_governance_facts/cases.json --documents-dir tests/golden/proxy_governance_facts/documents --min-precision 0.9 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the company-profile golden cases
+        if: ${{ !cancelled() && steps.key.outputs.present == 'true' }}
+        env:
+          ARP_ANTHROPIC_API_KEY: ${{ secrets.ARP_ANTHROPIC_API_KEY }}
+        run: |
+          set -o pipefail
+          arp golden-set precision --schema sch_company_profile --cases tests/golden/company_profile/cases.json --documents-dir tests/golden/company_profile/documents --min-precision 0.9 | tee -a "$GITHUB_STEP_SUMMARY"

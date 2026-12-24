@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ArgusRunPage } from "../src/pages/ArgusRunPage";
 import { ArgusView } from "../src/pages/ArgusView";
 import { RunHistory } from "../src/pages/RunHistory";
-import { flowSteps } from "../src/components/workbench/flowSteps";
+import { extractionPages } from "../src/components/workbench/flowSteps";
 import { listedRuns } from "../src/lib/runTrace";
 import { createQueryClient } from "../src/lib/queryClient";
 import { PanelHost } from "./PanelHost";
@@ -36,7 +36,7 @@ const mount = (ui: React.ReactElement) => render(<QueryClientProvider client={cr
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.location.hash = ""; });
 
 describe("Argus View (AC-36, AC-37, AC-38)", () => {
-  const runs = [run("rA", { status: "running", completed_count: 1 }), run("rB"), run("rCC", { status: "failed", failed_count: 1 })];
+  const runs = [run("rA", { status: "running", completed_count: 1 }), run("rB", { params: { schema_name: "Board facts" } }), run("rCC", { status: "failed", failed_count: 1 })];
 
   it("AC-36: one Start extraction, and the running run is open in the panel's Run tab", async () => {
     stub(runs);
@@ -53,13 +53,26 @@ describe("Argus View (AC-36, AC-37, AC-38)", () => {
     const tab = await screen.findByRole("tabpanel", { name: "Run" });
     expect(within(tab).getAllByText("rB").length).toBeGreaterThan(0);
     expect(tab.querySelector("ol.dot-stepper")).toBeTruthy();
-    expect(screen.getByRole("row", { name: /rB/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("row", { name: /Board facts/ }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("lists a draft with a company and leads back to it; an empty one stays out", async () => {
+    const draft = (id: string, names: string[], run_id: string | null = null) => ({ flow_id: id, run_id, created_at: "2026-12-14T10:00:00Z", companies: names.map((name) => ({ company_id: name, name })) });
+    stub(runs, { "GET /api/argus/flows": { flows: [draft("d1", ["RWE AG", "SAP SE"]), draft("empty", []), draft("done", ["BASF SE"], "rA")] } });
+    mount(<ArgusView search="" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Drafts (1)" }));
+    const counts = screen.getAllByRole("button", { name: /\(\d+\)$/ }).map((b) => Number(/\((\d+)\)/.exec(b.textContent ?? "")![1]));
+    expect(counts[0]).toBe(runs.length + 1); // All lists the drafts, so it counts them
+    expect(screen.getAllByRole("row")).toHaveLength(2); // head + the draft
+    expect(screen.getByRole("link", { name: /Continue RWE AG/ }).getAttribute("href")).toBe("#/argus/d1/1");
+    fireEvent.click(screen.getByRole("row", { name: /RWE AG/ }));
+    expect(window.location.hash).toBe("#/argus/d1/1");
   });
 
   it("a click on a row picks the run through the address", async () => {
     stub(runs);
     mount(<ArgusView search="" />);
-    fireEvent.click(await screen.findByRole("row", { name: /rB/ }));
+    fireEvent.click(await screen.findByRole("row", { name: /Board facts/ }));
     expect(window.location.hash).toBe("#/argus?run=rB");
   });
 
@@ -110,6 +123,19 @@ describe("Argus View (AC-36, AC-37, AC-38)", () => {
 describe("the run page (AC-41, AC-42)", () => {
   const results = { total: 3, results: [record("c1", [1, 2, 3, null]), record("c2", [1, 2, null, null]), record("c3", [1, null, null, null])] };
 
+  it("many fields get a search that leaves only the matching columns", async () => {
+    const wide = { total: 1, results: [record("c1", Array.from({ length: 12 }, (_, i) => i))] };
+    stub([run("rA", { status: "completed" })], { "GET /api/extraction/runs/rA/results": wide });
+    mount(<ArgusRunPage runId="rA" />);
+    expect(await screen.findByText("12 fields, scroll sideways")).toBeTruthy();
+    const name = within(screen.getByRole("table")).getAllByRole("columnheader")[12].textContent!;
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find a field" }), { target: { value: name } });
+    expect(within(screen.getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Company", name]);
+    expect(screen.getByText("1 of 12 fields")).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find a field" }), { target: { value: "zzz" } });
+    expect(screen.getByText("No field matches.")).toBeTruthy();
+  });
+
   it("AC-41: counts the values found, one row per company, one column per field, no cell fill", async () => {
     stub([run("rA", { status: "running" })], { "GET /api/extraction/runs/rA/results": results });
     mount(<ArgusRunPage runId="rA" />);
@@ -123,11 +149,13 @@ describe("the run page (AC-41, AC-42)", () => {
     const marked = { total: 2, results: [
       { ...record("c1", [1100]), fields: [{ ...field("f0", 1100), review_status: "correct" }] },
       { ...record("c2", [5]), fields: [{ ...field("f0", null), review_status: "reject" }] },
+      { ...record("c3", [7]), fields: [{ ...field("f0", 7), route: "review", review_status: null }] },
     ] };
     stub([run("rA")], { "GET /api/extraction/runs/rA/results": marked });
     mount(<ArgusRunPage runId="rA" />);
-    expect((await screen.findByRole("button", { name: "Company c1, Field f0" })).textContent).toBe("1100 corrected");
+    expect((await screen.findByRole("button", { name: "Company c1, Field f0" })).textContent).toBe("1,100 corrected");
     expect(screen.getByRole("button", { name: "Company c2, Field f0" }).textContent).toBe("— rejected");
+    expect(screen.getByRole("button", { name: "Company c3, Field f0" }).textContent).toBe("7 in review");
   });
   it("S1-03: a run that stopped or failed says why under its header", async () => {
     stub([run("rA", { status: "cancelled", params: { stop_reason: "Cost limit reached" } })], { "GET /api/extraction/runs/rA/results": { total: 0, results: [] } });
@@ -166,6 +194,21 @@ describe("the run page (AC-41, AC-42)", () => {
     expect(tab.textContent).toContain("Field id");
   });
 
+  it("a cell moves into view for keyboard focus only: a mouse press that scrolls the table would lose its click", async () => {
+    stub([run("rA")], { "GET /api/extraction/runs/rA/results": results });
+    mount(<ArgusRunPage runId="rA" />);
+    await screen.findByText(/6 of 12 values/);
+    const button = screen.getAllByRole("button", { name: /^Company c1, Field f0$/ })[0];
+    const scroll = vi.fn();
+    button.closest("td")!.scrollIntoView = scroll;
+    const matches = vi.spyOn(button, "matches").mockReturnValue(false);
+    fireEvent.focus(button);
+    expect(scroll).not.toHaveBeenCalled();
+    matches.mockReturnValue(true);
+    fireEvent.focus(button);
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
   it("the run page opens on the first cited value with its Value tab; a click moves it", async () => {
     stub([run("rA")], { "GET /api/extraction/runs/rA/results": results });
     mount(<ArgusRunPage runId="rA" />);
@@ -193,7 +236,17 @@ describe("the run page (AC-41, AC-42)", () => {
     expect(tab.textContent).toContain("ar.pdf");
     fireEvent.click(screen.getByRole("button", { name: "Company c1, Field f1" }));
     await waitFor(() => expect(screen.getByRole("tabpanel", { name: "Value" }).textContent).toContain("No source document is cited"));
-    expect(screen.getByRole("tabpanel", { name: "Value" }).textContent).toContain("no_passage");
+    expect(screen.getByRole("tabpanel", { name: "Value" }).textContent).toContain("No passage in the reports matches this field");
+  });
+
+  it("the Value tab shows a broken rule that only leaves a note as a note, not as a failed check", async () => { // spec rule-formulas, AC-59c
+    const check = (check_id: string, severity: string, detail: string) => ({ check_id, layer: 0, outcome: "fail", severity, detail });
+    const noted = { ...field("f0", 5), checks: [check("rule.r1", "info", "A is not larger than B. Failed. Found A = 6."), check("rule.r2", "warn", "Too high.")] };
+    stub([run("rA")], { "GET /api/extraction/runs/rA/results": { total: 1, results: [{ ...record("c1", []), fields: [noted] }] } });
+    mount(<ArgusRunPage runId="rA" />);
+    const tab = await screen.findByRole("tabpanel", { name: "Value" });
+    expect(within(tab).getAllByText(/^Note:/).map((e) => e.textContent)).toEqual(["Note: A is not larger than B."]);
+    expect(within(tab).getByText("Checks failed").nextSibling?.textContent).toBe("rule.r2: Too high.");
   });
 
   it("a company still running sits under the stored ones; one failed company reads in the singular; an empty run says so", async () => {
@@ -260,6 +313,67 @@ describe("the run page (AC-41, AC-42)", () => {
     expect(await screen.findByText(/51–100 of 120 companies/)).toBeTruthy();
   });
 
+  it("a cell opens the row it shows: last year's value says its year and brings its own source", async () => {
+    const row = (value: number | null, period_end: string, quote: string) => ({ ...field("f0", value), period_end, citations: [{ doc_id: "d", page: 4, quote }], value_state: value === null ? "not_found" : "found" });
+    const two = { ...record("c1", []), fields: [row(null, "2025-12-31", "quote of 2025"), row(1596, "2024-12-31", "quote of 2024")] };
+    const current = { ...record("c2", []), fields: [row(7, "2025-12-31", "quote of c2")] };
+    stub([run("rA")]);
+    const plain = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), "http://x");
+      if (url.pathname !== "/api/extraction/runs/rA/results") return plain(input, init);
+      if (url.searchParams.get("slim") === "true") return json({ total: 2, results: [two, current] });
+      return json({ total: 1, results: [{ ...two, fields: two.fields.map((f) => ({ ...f, basis: "as reported" })) }] }); // only the full row has the basis
+    }));
+    mount(<ArgusRunPage runId="rA" />);
+    const cell = await screen.findByRole("button", { name: "Company c1, Field f0" });
+    expect(cell.textContent).toBe("1,596 2024");
+    expect(screen.getByRole("button", { name: "Company c2, Field f0" }).textContent).toBe("7");
+    const panel = await screen.findByRole("tabpanel", { name: "Value" }); // the first cited value, before any click
+    expect(within(panel).getByText("to 2024-12-31")).toBeTruthy();
+    fireEvent.click(cell);
+    expect(within(await screen.findByRole("tabpanel", { name: "Value" })).getByText("to 2024-12-31")).toBeTruthy();
+  });
+
+  describe("the action buttons while the open values are counted", () => {
+    const hidden = () => [...document.querySelectorAll(".run-count-room")].map((e) => e.textContent);
+    const open = (summary: unknown, items: Promise<Response>) => {
+      stub([run("rA")], { "GET /api/review/items/summary": summary });
+      const answer = vi.mocked(fetch).getMockImplementation()!;
+      vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => (/\/api\/review\/items\?/.test(String(input instanceof Request ? input.url : input)) ? items : answer(input, init))));
+      mount(<ArgusRunPage runId="rA" />);
+    };
+    const summary = (value_runs: string[]) => ({ total: value_runs.length, by_kind: { value: value_runs.length }, value_runs });
+
+    it("a run with open values keeps the room of the review button; the inspector is there at once", async () => {
+      let count = (_: Response) => {};
+      open(summary(["rA"]), new Promise((done) => { count = done; }));
+      await waitFor(() => expect(hidden()).toEqual(["Review 000 values"]));
+      expect(screen.getByRole("link", { name: "Continue to inspector" }).className).toBe("button-link secondary");
+      count(json({ items: [{ key: "k", run_id: "rA", item: {} }] }));
+      const review = await screen.findByRole("link", { name: "Review 1 value" });
+      expect(review.nextElementSibling).toBe(screen.getByRole("link", { name: "Continue to inspector" }));
+      expect(hidden()).toEqual([]);
+    });
+
+    it("a run without open values shows the inspector as its first button, before and after the count", async () => {
+      let count = (_: Response) => {};
+      open(summary(["rB"]), new Promise((done) => { count = done; }));
+      await waitFor(() => expect(hidden()).toEqual([]));
+      const inspector = screen.getByRole("link", { name: "Continue to inspector" });
+      expect(inspector.className).toBe("button-link");
+      count(json({ items: [] }));
+      await waitFor(() => expect(inspector.className).toBe("button-link"));
+      expect(screen.queryByText(/^Review /)).toBeNull();
+    });
+
+    it("the way to the inspector shows when the open values cannot be read", async () => {
+      open(summary(["rA"]), Promise.resolve(json({ detail: "no" }, 500)));
+      await waitFor(() => expect(screen.getByText("Continue to inspector").className).toBe("button-link"));
+      expect(screen.queryByText(/^Review /)).toBeNull();
+    });
+  });
+
   it("AC-42: the Log tab lists the run's model calls", async () => {
     const call = (id: number) => ({ call_id: id, attempt_no: 1, company_id: "c1", field_id: "f0", field_ids: ["f0"], stage: "extract", role: "extractor", provider: "p", model: "m", prompt_version: "v", input_tokens: 1,
       output_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0, seconds: 1, error: null, fallback_from: null, retry_no: 0, created_at: `2026-12-14T10:0${id}:00Z`, chunks: [] });
@@ -298,20 +412,35 @@ describe("Run History (AC-44)", () => {
     expect((screen.getByLabelText("Run type") as HTMLSelectElement).selectedOptions[0].textContent).toBe("All");
     const table = screen.getByRole("table");
     expect(table.querySelectorAll("tbody tr")).toHaveLength(14);
-    expect(table.querySelector('tbody tr[aria-selected="true"]')?.textContent).toContain("rA");
+    expect(table.querySelectorAll("tbody tr")[0].getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("Awaiting decision counts what is still open, not every value the run ever sent to review", async () => {
+    stub([run("rA", { review_count: 188 }), run("rB", { review_count: 5 })], { "GET /api/review/items/summary": { total: 66, by_kind: { value: 66 }, by_run: { rA: 66 }, value_runs: ["rA"] } });
+    mount(<RunHistory search="?run=rA" />);
+    const waiting = () => [...document.querySelectorAll('td[data-label="Awaiting decision"]')].map((c) => c.textContent);
+    await waitFor(() => expect(waiting()).toEqual(["66", "0"]));
+    expect(await screen.findByRole("link", { name: "66 to review" })).toBeTruthy();
+  });
+
+  it("Awaiting decision is — while the open items are not counted", async () => {
+    stub([run("rA", { review_count: 188 })]);
+    mount(<RunHistory search="" />);
+    await screen.findByText("completed");
+    expect(document.querySelector('td[data-label="Awaiting decision"]')!.textContent).toBe("—");
   });
 });
 
 describe("the list panes (AC-39)", () => {
-  it("flowSteps: three setup steps with links, then Runs, Review and Results once the flow has a run", () => {
-    const before = flowSteps("F1", "3", null);
-    expect(before.map((s) => s.state)).toEqual(["done", "now", "idle", "idle", "idle", "idle"]);
-    expect(before.map((s) => s.href)).toEqual(["#/argus/F1/1", "#/argus/F1/3", "#/argus/F1/check", undefined, undefined, undefined]);
-    const after = flowSteps("F1", "check", "rA");
-    expect(after.map((s) => s.state)).toEqual(["done", "done", "now", "done", "done", "done"]);
-    expect(after.slice(3).map((s) => s.href)).toEqual(["#/argus/glasbox/rA", "#/argus/review/rA", "#/argus/run/rA"]); // three steps, three pages
-    expect(flowSteps("F1", undefined, "rA", "Results").map((s) => s.state)).toEqual(["done", "done", "done", "done", "done", "now"]);
-    expect(flowSteps(null, undefined, null).every((s) => s.href === undefined)).toBe(true);
+  it("extractionPages: three setup pages with links, then Progress, Review, Results and Inspector once the extraction has a run", () => {
+    const before = extractionPages("F1", null);
+    expect(before.map((s) => s.label)).toEqual(["Companies", "Extraction Profile", "Check", "Progress", "Review", "Results", "Inspector"]);
+    expect(before.map((s) => s.href)).toEqual(["#/argus/F1/1", "#/argus/F1/3", "#/argus/F1/check", null, null, null, null]);
+    const after = extractionPages("F1", "rA");
+    expect(after.slice(0, 3).map((s) => s.href)).toEqual(before.slice(0, 3).map((s) => s.href));
+    expect(after.slice(3).map((s) => s.href)).toEqual(["#/argus/glasbox/rA", "#/argus/review/rA", "#/argus/run/rA", "#/argus/inspector/rA"]); // four entries, four pages
+    expect(extractionPages(null, "r/1")[3].href).toBe("#/argus/glasbox/r%2F1"); // a run without an extraction: no setup pages, its id escaped
+    expect(extractionPages(null, null).every((s) => s.href === null)).toBe(true);
   });
 
   it("listedRuns puts what is running first, then the newest", () => {

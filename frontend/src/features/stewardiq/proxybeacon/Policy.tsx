@@ -1,39 +1,42 @@
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useContextSelection, useRowPick, type PanelSelection } from "../../../lib/contextPanel";
+import { needsOther } from "../../../lib/reviewKeys";
 import { useMe } from "../../../lib/reviewer";
-import { actionText, CHECKED, LEAVE, checkedByRules, NUMERIC, usedParameters, withParameters } from "./guidelines";
+import { DISCARD, useConfirm } from "../../../lib/useConfirm";
+import { actionText, CHECKED, checkedByRules, NUMERIC, parameterText, usedParameters, voteText, withParameters, type PolicyView } from "./guidelines";
 import { Mandates } from "./Mandates";
 import { BacktestView } from "./Backtest";
 import { RulesView } from "./Rules";
 import { WhatIfBody } from "./WhatIf";
 import { errorDetail, voteKeys, votesApi, type Guidelines, type PolicyState, type Position } from "./votes";
+import { LoadError } from "../../../components/LoadError";
 
 /** Whether a rule reads the parameter, or one inside it (`markets_with_higher_threshold.EU`). */
 const isUsed = (used: Set<string>, issue: string, name: string) => [...used].some((u) => u === `${issue}.${name}` || u.startsWith(`${issue}.${name}.`));
 
-type PolicyView = "guidelines" | "rules" | "backtest" | "whatif";
 
 function ViewToggle({ view, onPick }: { view: PolicyView; onPick: (v: PolicyView) => void }) {
-  const views: [PolicyView, string][] = [["guidelines", "Guidelines & backtest"], ["rules", "Rules"], ["backtest", "Backtest"], ["whatif", "What-If Simulator"]];
+  const views: [PolicyView, string][] = [["guidelines", "Guidelines & backtest"], ["rules", "Rules"], ["seasons", "Backtest"], ["whatif", "What-If Simulator"]];
   return (
-    <div className="st-seg" role="group" aria-label="Policy view">
+    <div className="seg" role="group" aria-label="Policy view">
       {views.map(([v, label]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => onPick(v)}>{label}</button>)}
     </div>
   );
 }
 
-/** `#/proxybeacon/policy`: the house voting guidelines as a table, plus embedded What-If Simulator sub-view. */
-export function Policy({ meetingParam }: { meetingParam: string | null }) {
+/** `#/proxybeacon/policy?view=…`: the house voting guidelines as a table, the rules of `rulesVersion`, a backtest by season and the What-If Simulator. */
+export function Policy({ meetingParam, initialView, rulesVersion }: { meetingParam: string | null; initialView: PolicyView; rulesVersion: number | null }) {
   const me = useMe();
   const qc = useQueryClient();
-  const [view, setView] = useState<PolicyView>("guidelines");
+  const [view, setView] = useState<PolicyView>(initialView);
   const [rulesSelection, setRulesSelection] = useState<PanelSelection | null>(null);
   const [rulesDirty, setRulesDirty] = useState(false);
+  const { ask, dialog } = useConfirm();
   const setSubView = (next: PolicyView) => {
-    if (view === "rules" && rulesDirty && !window.confirm(LEAVE)) return;
-    setRulesDirty(false);
-    setView(next);
+    const go = () => { setRulesDirty(false); setView(next); };
+    if (view === "rules" && rulesDirty) ask(DISCARD, go);
+    else go();
   };
   const policy = useQuery({ queryKey: voteKeys.policy, queryFn: votesApi.policy });
   const catalogue = useQuery({ queryKey: [...voteKeys.policy, "catalogue"], queryFn: votesApi.catalogue });
@@ -53,13 +56,13 @@ export function Policy({ meetingParam }: { meetingParam: string | null }) {
   const position = draft?.positions.find((x) => x.issue_id === picked) ?? null;
   const base = p?.active.positions.find((b) => b.issue_id === picked);
   const previewData = preview.data;
-  const mayActivateFor = useCallback((createdBy: string) => me?.role === "approver" && me.user_id !== createdBy, [me]);
+  const mayActivateFor = useCallback((createdBy: string) => me?.role === "approver" && !needsOther(me, [createdBy]), [me]);
   const { mutate: activateVersion } = activate; // stable, unlike `activate`, so the panel selection below is not rebuilt every render
   const onActivate = useCallback((version: number) => activateVersion(version), [activateVersion]);
   const activating = activate.isPending;
   const activateError = activate.error;
   const selection = useMemo<PanelSelection | null>(() => {
-    if (!p || view === "whatif" || view === "rules" || view === "backtest") return null;
+    if (!p || view === "whatif" || view === "rules" || view === "seasons") return null;
     const onChange = (name: string, value: unknown) => position && setChanges((c) => ({ ...c, [position.issue_id]: { ...c[position.issue_id], [name]: value } }));
     const title = position ? (titles.get(position.issue_id)?.title ?? position.issue_id) : "House voting guidelines";
     const content = (
@@ -79,10 +82,10 @@ export function Policy({ meetingParam }: { meetingParam: string | null }) {
       </div>
     );
   }
-  if (view === "backtest" && p) {
+  if (view === "seasons" && p) {
     return (
       <div className="pb-policy">
-        <ViewToggle view="backtest" onPick={setSubView} />
+        <ViewToggle view="seasons" onPick={setSubView} />
         <BacktestView policy={p} canWrite={canWrite} />
       </div>
     );
@@ -91,14 +94,15 @@ export function Policy({ meetingParam }: { meetingParam: string | null }) {
     return (
       <div className="pb-policy">
         <ViewToggle view="rules" onPick={setSubView} />
+        {dialog}
         <RulesView
-          policy={p} canWrite={canWrite} categories={catalogue.data?.categories ?? []} categoryOf={(id) => titles.get(id)?.category}
+          policy={p} initialVersion={rulesVersion} canWrite={canWrite} categories={catalogue.data?.categories ?? []} categoryOf={(id) => titles.get(id)?.category}
           onSelection={setRulesSelection} onDirty={setRulesDirty} dirty={rulesDirty}
         />
       </div>
     );
   }
-  if (!p || !draft) return policy.isError ? <p className="error-text" role="alert">The guidelines could not be loaded: {errorDetail(policy.error)}</p> : <p className="muted">Loading the guidelines…</p>;
+  if (!p || !draft) return policy.isError ? <LoadError what="The guidelines" error={policy.error} /> : <p className="muted loading">Loading the guidelines…</p>;
 
   const rules = p.active.rules;
   const used = rules ? usedParameters(rules) : null;
@@ -113,27 +117,28 @@ export function Policy({ meetingParam }: { meetingParam: string | null }) {
       <ViewToggle view="guidelines" onPick={setSubView} />
       <p>{subline}</p>
       <div className="pb-bar2">
-        <button type="button" className="secondary" disabled={!canWrite || preview.isPending} onClick={() => preview.mutate(draft)}>Preview</button>
-        <button type="button" disabled={!canWrite || save.isPending} onClick={() => save.mutate(draft)}>Save as version</button>
+        <button type="button" className="secondary" disabled={!canWrite || preview.isPending} aria-busy={preview.isPending} onClick={() => preview.mutate(draft)}>Preview</button>
+        <button type="button" disabled={!canWrite || save.isPending} aria-busy={save.isPending} onClick={() => save.mutate(draft)}>Save as version</button>
         {(preview.error ?? save.error) && <span className="error-text" role="alert">{errorDetail(preview.error ?? save.error)}</span>}
       </div>
       <Mandates positions={p.active.positions} titles={new Map([...titles].map(([id, t]) => [id, t.title]))} meetingParam={meetingParam} />
       <h2>House voting guidelines</h2>
-      <table className="pb-positions" aria-label="House voting guidelines">
-        <thead><tr><th>Position</th><th>Category</th><th>Action</th><th>Target</th><th>Parameters</th><th /></tr></thead>
-        <tbody>
-          {rowsFor.flatMap(([category, list]) => list.map((x) => (
-            <tr key={x.issue_id} data-row aria-selected={picked === x.issue_id} onClick={() => pick(picked === x.issue_id, () => setPicked(x.issue_id), () => setPicked(null))}>
-              <td><button type="button" className="pb-item" aria-expanded={picked === x.issue_id}>{titles.get(x.issue_id)?.title ?? x.issue_id}</button> <span className="muted pb-key">{x.issue_id}</span></td>
-              <td className="muted">{category}</td>
-              <td>{actionText(x.action)}</td>
-              <td className="muted">{x.vote_target}</td>
-              <td className="muted pb-key">{Object.entries(x.parameters).map(([k, v]) => `${k} ${v === null ? "not set" : typeof v === "object" ? JSON.stringify(v) : String(v)}${used && !isUsed(used, x.issue_id, k) ? " (Not used by a rule)" : ""}`).join(" · ")}</td>
-              <td>{checkedIds.has(x.issue_id) && <span className="pb-checked">Checked</span>}</td>
-            </tr>
-          )))}
-        </tbody>
-      </table>
+      <div className="scroll-box">
+        <table className="pb-positions" aria-label="House voting guidelines">
+          <thead><tr><th>Position</th><th>Category</th><th>We vote</th><th>Limits</th><th /></tr></thead>
+          <tbody>
+            {rowsFor.flatMap(([category, list]) => list.map((x) => (
+              <tr key={x.issue_id} data-row aria-selected={picked === x.issue_id} onClick={() => pick(picked === x.issue_id, () => setPicked(x.issue_id), () => setPicked(null))}>
+                <td><button type="button" className="pb-item" aria-expanded={picked === x.issue_id}>{titles.get(x.issue_id)?.title ?? x.issue_id}</button></td>
+                <td className="muted">{category}</td>
+                <td>{voteText(x.action, x.vote_target)}</td>
+                <td className="muted">{Object.entries(x.parameters).map(([k, v]) => `${parameterText(k, v, titles.get(x.issue_id)?.parameters?.[k])}${used && !isUsed(used, x.issue_id, k) ? " (Not used by a rule)" : ""}`).join(" · ")}</td>
+                <td>{checkedIds.has(x.issue_id) && <span className="pb-checked">Checked</span>}</td>
+              </tr>
+            )))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -176,7 +181,7 @@ function PolicyPane({ policy, position, base, title, canEdit, onChange, preview,
                 <span>Version {v.version} · {v.version === 0 ? "bundled draft" : `saved by ${v.created_by}`} · {isActive ? "active" : "not active"}</span>
                 {!isActive && (
                   <>
-                    <button type="button" className="secondary" disabled={!mayActivateFor(v.created_by) || activating} onClick={() => onActivate(v.version)}>Activate</button>
+                    <button type="button" className="secondary" disabled={!mayActivateFor(v.created_by) || activating} aria-busy={activating} onClick={() => onActivate(v.version)}>Activate</button>
                     {!mayActivateFor(v.created_by) && <span className="muted">Needs an approver other than {v.created_by}</span>}
                   </>
                 )}

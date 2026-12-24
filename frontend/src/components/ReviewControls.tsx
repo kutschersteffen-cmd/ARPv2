@@ -18,6 +18,9 @@ import { rowWalkthroughHref } from "../lib/walkthrough";
 import { when } from "../lib/runs";
 import { docTypeLabel } from "../lib/argusFlow";
 import { decodeEntities } from "../lib/entities";
+import { WorkButton } from "./WorkButton";
+import { Icon } from "./Icon";
+import { apiMessage } from "../lib/apiError";
 
 function decisionBadgeClass(decision: string): string {
   if (decision === "approve") return "badge badge-high";
@@ -122,7 +125,7 @@ export function ReviewControls({
       announce(`${decision === "approve" ? "Approved" : decision === "edit" ? "Overridden" : "Rejected"}; recorded against ${signedIn}.`);
       onDone({ ...recorded, reviewer: signedIn, role: me?.role, mine: true, decided_at: new Date().toISOString() });
     } catch (err) {
-      setError((err as Error).message);
+      setError(apiMessage(err));
     } finally {
       setBusy(false);
     }
@@ -138,7 +141,7 @@ export function ReviewControls({
       const res = (await historyFn(runId, itemKey)) as { history: ReviewDecision[] };
       setHistory(res.history);
     } catch (err) {
-      setError(`Could not load history: ${(err as Error).message}`);
+      setError(`Could not load history: ${apiMessage(err)}`);
     }
   }
 
@@ -182,7 +185,7 @@ export function ReviewControls({
               onChange={(e) => setOverrideValue(e.target.value)}
             />
           )}
-          <button onClick={() => submit("edit")} disabled={busy || !overrideValue}>
+          <button onClick={() => submit("edit")} disabled={busy || !overrideValue} aria-busy={busy}>
             Submit override
           </button>
         </div>
@@ -212,11 +215,11 @@ const DECIDED: Record<Decision, string> = { approve: "Accepted", correct: "Corre
 const shown = (v: unknown): string => (v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
 const dated = (iso: string) => when(iso);
 
-function ItemStatus({ item, first }: { item: Pick<ReviewItem, "state" | "escalated" | "decision">; first?: ReviewDecision }) {
+function ItemStatus({ item, first, alone }: { item: Pick<ReviewItem, "state" | "escalated" | "decision">; first?: ReviewDecision; alone?: boolean }) {
   if (item.state === "first_done")
     return (
       <span className="muted">
-        Awaiting a second review{first ? ` · first review: ${decisionLabel(first)}${first.role ? ` by ${first.role}` : ""}${first.mine ? " (you)" : ""}` : ""}
+        {alone ? "Awaiting your decision" : "Awaiting a second review"}{first ? ` · first review: ${decisionLabel(first)}${first.role ? ` by ${first.role}` : ""}${first.mine ? " (you)" : ""}` : ""}
       </span>
     );
   if (item.state === "disagreed") return <span className="muted">Reviewers disagree — approver decides</span>;
@@ -312,7 +315,7 @@ function ItemDecision({
       setCtx(c);
       return c;
     } catch (err) {
-      setError(`Could not load the item: ${(err as Error).message}`);
+      setError(`Could not load the item: ${apiMessage(err)}`);
       return null;
     }
   }
@@ -368,7 +371,7 @@ function ItemDecision({
         onSelectQuote: setQuote,
       });
     } catch (err) {
-      setError(`Could not open the document: ${(err as Error).message}`);
+      setError(`Could not open the document: ${apiMessage(err)}`);
     }
   }
 
@@ -384,7 +387,7 @@ function ItemDecision({
           ? !!correctedValue?.value && comment.trim() !== ""
         : !!correctedValue?.value && (!needsCitation(kind) || quote !== null));
   const canSubmit = !!ctx && !!decision && !!reason && correctionReady && !block && !busy;
-  const agree = ctx && !block ? agreeBody(kind, item.state, ctx) : null;
+  const agree = ctx && !block ? agreeBody(kind, item.state, ctx, me?.approves_own) : null;
   const first = item.state === "first_done" && ctx && !ctx.blind ? ctx.decisions[ctx.decisions.length - 1] : undefined;
 
   /** `agreed`: the first correction resubmitted as is (the Agree action). */
@@ -427,8 +430,8 @@ function ItemDecision({
       setShowHistory(false);
     } catch (err) {
       const message = (err as Error).message;
-      if (message.startsWith("409")) setStale(message);
-      else setError(message);
+      if (message.startsWith("409")) setStale(apiMessage(err));
+      else setError(apiMessage(err));
     } finally {
       setBusy(false);
     }
@@ -441,10 +444,10 @@ function ItemDecision({
 
   return (
     <div className={`review-controls${compact ? " review-controls-compact" : ""}`}>
-      {!compact && <ItemStatus item={item} first={first} />}
+      {!compact && <ItemStatus item={item} first={first} alone={me?.approves_own} />}
       <div className="toolbar decision-bar">
         {agree && (
-          <button onClick={() => void submit(agree)} disabled={busy}>
+          <button onClick={() => void submit(agree)} disabled={busy} aria-busy={busy}><Icon name="Approve" />
             Agree
           </button>
         )}
@@ -456,7 +459,7 @@ function ItemDecision({
             className={d === "approve" ? undefined : d === "reject" ? "danger-outline" : "secondary"}
             data-decision={d}
             onClick={() => choose(d)}
-            disabled={!!block || busy}
+            disabled={!!block || busy} aria-busy={busy}
             aria-pressed={decision === d}
           >
             {agree && d === "approve" ? "Accept original value" : labels?.[d] ?? DECISION_BUTTON[d]}
@@ -618,9 +621,9 @@ function ItemDecision({
             ) : (
               input("value", "Corrected value")
             ))}
-          <button onClick={() => void submit()} disabled={!canSubmit}>
+          <WorkButton onClick={() => submit()} disabled={!canSubmit}>
             Submit
-          </button>
+          </WorkButton>
         </div>
       )}
       {decision === "correct" && needsCitation(kind) && (
@@ -646,9 +649,9 @@ function ItemDecision({
       {stale && (
         <p className="error-text" role="alert">
           {stale}{" "}
-          <button className="secondary" onClick={() => void loadContext()}>
+          <WorkButton className="secondary" onClick={() => loadContext()}><Icon name="Refresh" />
             Reload
-          </button>
+          </WorkButton>
         </p>
       )}
       {error && <p className="error-text" role="alert">{error}</p>}

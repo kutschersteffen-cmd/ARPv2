@@ -5,9 +5,14 @@
 `<dir>/documents/<file>` (an .htm proxy statement); with `company` and `cik` the loader also makes the registry company
 (found by ISIN or CIK, else created) and sets `company_uuid` on the meetings of that ISIN that the facts name.
 `<dir>/facts.json` lists `{isin, meeting_date, file, director_name?, fact_key, value_num | value_bool | value_text, page,
-quote, fiscal_period?, record_date?}`: the meeting is the N-PX `vote_meetings` row of that ISIN and date, the document
+quote, fiscal_period?, record_date?}`: the meeting is our own `vote_meetings` row of that ISIN and date (another source's when we have none), the document
 the `file` of documents.json. A `record_date` sets that of the meeting (entries of one meeting must agree).
-Ids come from the content, so re-running loads nothing twice."""
+Ids come from the content, so re-running loads nothing twice.
+
+Two more files are optional. `<dir>/committees.json` lists `{isin, meeting_date, file, committees: [{name, topics, chair, members?, page?, quote}]}`:
+the committees of that meeting, each with a quote that stands in the `file`. `<dir>/figures.json` lists `{isin, meeting_date, file, fiscal_year,
+revenue, revenue_before, operating_income, net_income, quarter?: {end, revenue, revenue_before}, series: [{year, ceo_pay, tsr, peer_tsr}]}`: the
+figures the loading of the filings would read from the SEC, of the meeting whose proxy statement is the `file`. A list that is stored already is left as it is."""
 
 from __future__ import annotations
 
@@ -20,13 +25,16 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 
+from arp.config import get_settings
 from arp.core.errors import ClientInputError
 from arp.db import companies
 from arp.db.models import IdScheme
 from arp.db.postgres_models import StwCompanyModel, VoteDocumentModel, VoteGovernanceFactModel, VoteMeetingModel
 from arp.db.session import transaction
-from arp.domains.stewardiq import vote_store
+from arp.domains.stewardiq import vote_builder, vote_figures, vote_store
 from arp.domains.stewardiq.vds_load import SOURCE as HOUSE_SOURCE
+from arp.platform.storage.document_blob_store import blob_store_for, upload_or_fail
+from arp.platform.storage.indexing_config import IndexingConfig
 
 _SKIP = {"script", "style"}
 
@@ -60,14 +68,14 @@ def _stw_company(s, isin: str) -> str | None:
 
 
 def _meeting(s, isin: str, meeting_date: str) -> str:
-    """The filed meeting of that day; the same meeting among our own votes (`vds`) is a second row and takes no facts."""
+    """Our own meeting (`vds`) of that day, because the research belongs to our own votes; another source's only when we have none."""
     start = datetime.combine(date.fromisoformat(meeting_date), datetime.min.time(), UTC)
-    found = s.scalars(
-        select(VoteMeetingModel.meeting_id).where(
+    rows = s.execute(
+        select(VoteMeetingModel.meeting_id, VoteMeetingModel.source).where(
             VoteMeetingModel.isin == isin, VoteMeetingModel.meeting_date >= start, VoteMeetingModel.meeting_date < start + timedelta(days=1),
-            VoteMeetingModel.source != HOUSE_SOURCE,
         )
     ).all()
+    found = [r.meeting_id for r in rows if r.source == HOUSE_SOURCE] or [r.meeting_id for r in rows]
     if not found:
         raise ClientInputError(f"No meeting for {isin} {meeting_date}")
     if len(found) > 1:
@@ -85,9 +93,11 @@ def _registry_company(s, entry: dict) -> uuid.UUID:
 def _documents(s, directory: Path) -> tuple[dict[str, str], int]:
     """Store the listed documents; returns (file name -> document_id, how many were new)."""
     ids, created = {}, 0
+    blobs = blob_store_for(IndexingConfig.from_settings(get_settings()))
     for entry in json.loads((directory / "documents.json").read_text()):
         raw = (directory / "documents" / entry["file"]).read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
+        upload_or_fail(blobs, digest, raw)  # the original is shown next to the facts read from it
         ids[entry["file"]] = f"vdoc_{digest[:12]}"
         if s.get(VoteDocumentModel, ids[entry["file"]]) is None:
             s.add(VoteDocumentModel(
@@ -100,8 +110,42 @@ def _documents(s, directory: Path) -> tuple[dict[str, str], int]:
     return ids, created
 
 
-def load_demo(directory: Path, dsn: str) -> dict[str, int]:
-    """Create the documents and facts not stored yet; returns the created counts."""
+def _optional(directory: Path, name: str) -> list[dict]:
+    path = directory / name
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def _committees(s, directory: Path, documents: dict[str, str]) -> int:
+    """Store the committees of the meetings in committees.json that have none stored; a list that is stored stays as it is (an analyst may
+    have corrected it). Returns how many meetings were written."""
+    written = 0
+    for entry in _optional(directory, "committees.json"):
+        meeting_id = _meeting(s, entry["isin"], entry["meeting_date"])
+        if not vote_builder.committees_of(s, meeting_id):
+            vote_builder.put_committees(s, meeting_id, [{**c, "document_id": documents[entry["file"]]} for c in entry["committees"]], "load-demo")
+            written += 1
+    return written
+
+
+def _figures(s, dsn: str, directory: Path, documents: dict[str, str]) -> int:
+    """Store the figures of the meetings in figures.json that have none stored (a load from SEC or a correction stays); returns how many were written."""
+    written = 0
+    for entry in _optional(directory, "figures.json"):
+        meeting_id = _meeting(s, entry["isin"], entry["meeting_date"])
+        if vote_figures.get(dsn, meeting_id) is not None:
+            continue
+        document_id = documents[entry["file"]]
+        figures = {k: entry.get(k) for k in ("fiscal_year", "revenue", "revenue_before", "operating_income", "net_income", "quarter")}
+        figures |= {"series": entry["series"], "documents": {"series": document_id, "financials": "the demo folder"}}
+        vote_figures.store(dsn, meeting_id, figures, "load-demo")
+        vote_figures.store_facts(s, meeting_id, entry["series"], document_id, entry.get("evidence"))
+        written += 1
+    return written
+
+
+def load_demo(directory: Path, dsn: str, extras: dict[str, int] | None = None) -> dict[str, int]:
+    """Create the documents and facts not stored yet; returns the created counts. `extras`, when given, receives how many meetings
+    got committees and figures written from committees.json and figures.json."""
     created = {"documents": 0, "facts": 0}
     meetings: dict[tuple[str, str], str] = {}
     record_dates: dict[str, date] = {}
@@ -125,4 +169,7 @@ def load_demo(directory: Path, dsn: str) -> dict[str, int]:
             created["facts"] += 1
         for meeting_id, record_date in record_dates.items():
             s.get(VoteMeetingModel, meeting_id).record_date = record_date
+        extras = {} if extras is None else extras
+        extras["committees"] = _committees(s, directory, documents)
+        extras["figures"] = _figures(s, dsn, directory, documents)
     return created

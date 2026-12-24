@@ -5,6 +5,7 @@ import hashlib
 from datetime import date
 from pathlib import PurePath
 from urllib.parse import quote
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -16,9 +17,11 @@ from arp.api.run_scheduling import schedule_job
 from arp.core.zip_guard import check_zip
 from arp.db import models as m
 from arp.db.session import transaction
+from arp.domains.stewardiq import rfp_case_studies as stewardiq_cases
 from arp.job_runtime.job_manager import JobManager
 from arp.job_runtime.jobs import job_alive
 from arp.platform.storage.document_blob_store import upload_or_fail
+from arp.rfp import case_studies as cases
 from arp.rfp import documents, store
 from arp.rfp.draft import APPROVED, DRAFTED, EDITED, LEFT_BLANK
 from arp.rfp.fill import FillRefused, fill
@@ -31,8 +34,12 @@ from arp.schemas.rfp import (
     RfpApproveUnchangedOut,
     RfpAssigneeIn,
     RfpAutofillIn,
+    RfpCaseStudiesOut,
+    RfpCaseStudyIn,
+    RfpCaseStudyOut,
     RfpDocumentEdit,
     RfpDocumentOut,
+    RfpEngagementOut,
     RfpLibraryEntryEdit,
     RfpLibraryEntryOut,
     RfpLibraryImportOut,
@@ -42,6 +49,7 @@ from arp.schemas.rfp import (
 
 router = APIRouter(prefix="/api/rfp", tags=["rfp"])
 _approver = require_role("approver")
+_analyst = require_role("analyst")
 _MEDIA = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -193,6 +201,11 @@ def retire_document(document_id: int) -> RfpDocumentOut:
 # --- projects ----------------------------------------------------------------------------------
 
 
+def _sees_holdings(user: Principal) -> bool:
+    """Whether the person who starts a run may see holdings: only then is the share of financed emissions offered."""
+    return "holdings_reader" in user.roles
+
+
 @router.get("/projects", response_model=list[RfpProjectSummary])
 def list_projects() -> list[RfpProjectSummary]:
     with transaction() as s:
@@ -204,13 +217,14 @@ async def create_project(
     file: UploadFile = File(...),
     investor: str = Form(..., min_length=1),
     due_date: date | None = Form(None),
-    include_live_stewardship: bool = Form(False),
+    include_live_stewardship: bool = Form(False, deprecated=True),  # ignored: figures are offered by the words of the question
     user: Principal = Depends(current_user),
     blobs=Depends(blob_store_dep),
     settings=Depends(settings_dep),
     run_store=Depends(get_run_store),
 ) -> RfpProjectOut:
     """Stores the investor's file unchanged and starts finding and auto-filling its questions in the background."""
+    del include_live_stewardship  # deprecated and ignored
     _suffix(file.filename)  # 400 for a file that is not .docx or .xlsx
     data = await file.read(settings.max_upload_bytes + 1)
     if len(data) > settings.max_upload_bytes:
@@ -233,7 +247,7 @@ async def create_project(
         return run_id
 
     schedule_job("rfp_detect", create_fn=create, settings=settings, run_store=run_store,
-                 params=lambda _run_id: {"project_id": created["id"], "include_live_stewardship": include_live_stewardship})
+                 params=lambda _run_id: {"project_id": created["id"], "holdings": _sees_holdings(user)})
     return get_project(created["id"])
 
 
@@ -247,13 +261,13 @@ def get_project(project_id: int) -> RfpProjectOut:
 def autofill_project(
     project_id: int,
     body: RfpAutofillIn | None = None,
+    user: Principal = Depends(current_user),
     settings=Depends(settings_dep),
     run_store=Depends(get_run_store),
 ) -> RfpProjectOut:
     """Drafts every `no source` question again, e.g. after the library has grown. A project whose questions were not
     all found (its detection failed, or parts of the file were not read) finds them first; `only_not_checked` reads only
     those parts and drafts only the questions that adds."""
-    live = bool(body.include_live_stewardship) if body is not None else False
     only_new = bool(body.only_not_checked) if body is not None else False
     # One transaction with the project row locked from the check to the new run_id, so two quick clicks start one run.
     with transaction() as s:
@@ -276,7 +290,7 @@ def autofill_project(
             return run_id
 
         schedule_job("rfp_draft", create_fn=create, settings=settings, run_store=run_store,
-                     params={"project_id": project_id, "redetect": redetect, "include_live_stewardship": live,
+                     params={"project_id": project_id, "redetect": redetect, "holdings": _sees_holdings(user),
                              "only_new": only_new})
     return get_project(project_id)
 
@@ -305,6 +319,7 @@ def edit_answer(project_id: int, qid: int, body: RfpAnswerIn, user: Principal = 
         if q.status == APPROVED:
             _retire_approved_entry(s, project_id, q)
         q.answer, q.status, q.last_editor = body.answer, EDITED, user.user_id
+        q.sources = cases.mark_withdrawn(q.sources)  # an edit of an answer whose case study version is gone checks its text
         q.flags = store.source_flags(s, q.sources, body.answer)
         return store.project_out(s, _project(s, project_id))
 
@@ -334,14 +349,86 @@ def approve(project_id: int, qid: int, body: RfpApproveIn, user: Principal = Dep
         q = _question(s, project_id, qid, lock=True)  # two approvers at once: the second waits, then sees `approved`
         if q.status not in (DRAFTED, EDITED):
             raise HTTPException(409, f"Only a drafted or edited answer can be approved; this one is {q.status}.")
+        if body.seen_answer is not None and q.answer != body.seen_answer:
+            raise HTTPException(409, "This changed in the meantime. Check it again.")
         if not q.answer.strip():
             raise HTTPException(409, "An empty answer cannot be approved.")
+        if cases.gone(q.sources):
+            raise HTTPException(409, cases.GONE)
         missing = [f for f in q.flags if f not in body.confirmed_flags]
         if missing:
             raise HTTPException(409, f"Confirm every flag before approving: {', '.join(missing)}.")
-        if q.last_editor == user.user_id:
+        if q.last_editor == user.user_id and not user.approves_own:
             raise HTTPException(403, "You edited this answer last; another approver must approve it.")
         store.approve_question(s, project_id, q, user.user_id)
+        return store.project_out(s, _project(s, project_id))
+
+
+def before_approval(project_id: int, qid: int) -> dict:
+    """What `take_back_approval` puts back: the question, and the library entry its approval would renew."""
+    with transaction() as s:
+        q = _question(s, project_id, qid)
+        e = store.library_match(s, q)
+        renewed = None if e is None else {"id": e.id, "approved_on": e.approved_on.isoformat(), "review_by": e.review_by.isoformat(), "owner": e.owner}
+        return {"status": q.status, "answer": q.answer, "last_editor": q.last_editor, "renewed": renewed}
+
+
+def take_back_approval(project_id: int, qid: int, before: dict, by: str) -> bool:
+    """Puts an answer `by` approved back to the state it had `before` that. False when it was edited or approved by somebody else since."""
+    with transaction() as s:
+        q = _question(s, project_id, qid, lock=True)
+        e, renewed = store.library_match(s, q), before["renewed"]
+        if q.status != APPROVED or (q.answer, q.last_editor) != (before["answer"], before["last_editor"]):
+            return False
+        if store.not_library(q.sources):  # its approval made no library entry; only its approver takes it back
+            if any(src.get("approved_by", by) != by for src in q.sources if store.is_dated(src)):
+                return False
+            q.sources = [{k: v for k, v in src.items() if k != "approved_by"} for src in q.sources]
+            q.status = before["status"]
+            return True
+        if e is None or e.owner != by:
+            return False
+        if renewed and renewed["id"] == e.id:
+            e.approved_on, e.review_by, e.owner = date.fromisoformat(renewed["approved_on"]), date.fromisoformat(renewed["review_by"]), renewed["owner"]
+        else:
+            _retire_approved_entry(s, project_id, q)
+        q.status = before["status"]
+        return True
+
+
+@router.get("/case-studies", response_model=RfpCaseStudiesOut)
+def case_studies_of(company_uuid: str, user: Principal = Depends(_analyst)) -> RfpCaseStudiesOut:
+    """The released case studies of a company (the version the rule picks) and its engagements, for `Use in RFP Q&A`."""
+    try:
+        found = stewardiq_cases.of_company(str(UUID(company_uuid)))
+    except ValueError:
+        found = None
+    if found is None:
+        raise HTTPException(404, "Company not found.")
+    released, engagements = found
+    return RfpCaseStudiesOut(
+        released=[RfpCaseStudyOut(issue_id=c.issue_id, title=c.title, slot=c.slot, released_at=c.released_at,
+                                  content_sha256=c.content_sha256, text=c.answer) for c in released],
+        engagements=[RfpEngagementOut(**e) for e in engagements])
+
+
+@router.post("/projects/{project_id}/questions/{qid}/case-study", response_model=RfpProjectOut)
+def insert_case_study(project_id: int, qid: int, body: RfpCaseStudyIn, user: Principal = Depends(_analyst)) -> RfpProjectOut:
+    """Puts the released text of a case study into a question as an edited answer; it replaces a draft, never a settled answer."""
+    with transaction() as s:
+        q = _question(s, project_id, qid, lock=True)
+        if q.status in (APPROVED, LEFT_BLANK):
+            raise HTTPException(409, "This question is already settled.")
+        if q.answer != body.seen_answer:
+            raise HTTPException(409, "The answer has changed. Load the RFP again.")
+        if not stewardiq_cases.engagement_known(body.issue_id):
+            raise HTTPException(404, "Engagement not found.")
+        cs = cases.current([body.issue_id]).get(body.issue_id)
+        if cs is None or cs.content_sha256 != body.content_sha256:
+            raise HTTPException(409, "The case study is no longer released.")
+        q.answer, q.status, q.last_editor, q.base_entry_id, q.document_priority = cs.answer, EDITED, user.user_id, None, None
+        q.sources = [cases.source_of(cs, cases.quote_of(cs.answer))]
+        q.flags = store.source_flags(s, q.sources, q.answer)
         return store.project_out(s, _project(s, project_id))
 
 
@@ -351,7 +438,7 @@ def approve_unchanged(project_id: int, body: RfpApproveUnchangedIn, user: Princi
     transaction, each question locked and checked again, so an answer that arrived later is never approved unseen."""
     with transaction() as s:
         _project(s, project_id)
-        approved, skipped = store.approve_unchanged(s, project_id, body.question_ids, body.confirm_figures, user.user_id)
+        approved, skipped = store.approve_unchanged(s, project_id, body.question_ids, body.confirm_figures, user.user_id, user.approves_own)
         return RfpApproveUnchangedOut(approved=approved, skipped=skipped, project=store.project_out(s, _project(s, project_id)))
 
 

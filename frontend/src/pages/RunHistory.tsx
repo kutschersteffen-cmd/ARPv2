@@ -4,39 +4,36 @@ import { ScreenHead } from "../components/argus/ScreenHead";
 import { useRunSelection } from "../components/argus/RunPanel";
 import { useOpenPanel } from "../lib/useOpenPanel";
 import { activatable } from "../lib/activatable";
-import { isProjectRun, projectHref } from "../lib/argusProjects";
-import type { Project } from "../types";
+import { label } from "../lib/argusStart";
 import { isTrialRun, resumableFailedRuns, RUN_TYPE_LABEL, runTypeLabel, TRIAL_TITLE, when } from "../lib/runs";
 import { dollars } from "../lib/runReview";
 import { runListQuery } from "../lib/sharedQueries";
+import { useOpenInRun } from "../lib/useInbox";
 import { useResume } from "../lib/useResume";
+import { WorkButton } from "../components/WorkButton";
+import { StatusPill } from "../components/StatusPill";
+import { Icon, RunIcon } from "../components/Icon";
+import { LoadError } from "../components/LoadError";
 
 const ALL = "All"; // the select reads "All" as its text and its value
 
-/** `#/argus/runs[?run=<id>]`: every run in one table, the chosen one with all its details in the panel's `Run` tab (spec research-workbench, slice 5).
- * With a `project` (`#/argus/projects/<id>/runs`): only the runs started from that project, under the project's own head. */
-export function RunHistory({ search, project }: { search: string; project?: Project }) {
+/** `#/argus/runs[?run=<id>]`: every run in one table, the chosen one with all its details in the panel's `Run` tab (spec research-workbench, slice 5). */
+export function RunHistory({ search }: { search: string }) {
   const [filter, setFilter] = useState<string>(ALL);
   const { busyId, error: resumeError, summary, resumeAll } = useResume();
   const list = useQuery(runListQuery);
-  const all = useMemo(() => (project ? list.data?.filter((r) => isProjectRun(r, project.project_id)) : list.data), [list.data, project]);
-  const here = project ? projectHref(project.project_id, "runs") : "#/argus/runs";
-  const runs = useMemo(() => (filter !== ALL ? (all ?? []).filter((r) => r.run_type === filter) : (all ?? [])), [all, filter]);
+  const openInRun = useOpenInRun();
+  const runs = useMemo(() => (filter !== ALL ? (list.data ?? []).filter((r) => r.run_type === filter) : (list.data ?? [])), [list.data, filter]);
   const wanted = new URLSearchParams(search).get("run");
   const chosen = runs.find((r) => r.run_id === wanted) ?? null;
   useRunSelection(chosen, true);
   const showPanel = useOpenPanel(!!chosen, "run"); // below 1101 px the panel opens once with a run in the address and on a click on a row
   const resumable = resumableFailedRuns(runs);
   const totalCost = runs.reduce((sum, r) => sum + (r.estimated_cost_usd ?? 0), 0);
-  const shownError = list.error ? `Runs could not be loaded: ${list.error.message}.` : resumeError?.message;
 
   return (
     <section className="scr">
-      {!project && (
-        <ScreenHead screen="Argus View" crumbs="Run history">
-          <a className="button-link secondary" href="#/backgroundAgents">Background Agents</a>
-        </ScreenHead>
-      )}
+      <ScreenHead title="Run history" />
       <div className="toolbar">
         <label className="field-label inline-label">
           Run type
@@ -45,42 +42,46 @@ export function RunHistory({ search, project }: { search: string; project?: Proj
             {Object.entries(RUN_TYPE_LABEL).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
-        <button className="secondary" onClick={() => void list.refetch()}>Refresh</button>
+        <WorkButton className="secondary" onClick={() => list.refetch()}><Icon name="Refresh" />Refresh</WorkButton>
         {resumable.length > 0 && (
-          <button className="secondary" disabled={busyId !== null} onClick={() => void resumeAll(resumable.map((r) => r.run_id), async () => { await list.refetch(); })}>
+          <button className="secondary" disabled={busyId !== null} aria-busy={busyId !== null} onClick={() => void resumeAll(resumable.map((r) => r.run_id), async () => { await list.refetch(); })}>
             Resume all failed ({resumable.length})
           </button>
         )}
         <span className="muted">
-          {runs.length} {runs.length === 1 ? "run" : "runs"} · estimated spend <span className="mono">{dollars(totalCost)}</span>
+          {list.isPending ? <span className="loading">Loading…</span> : list.data && <>{runs.length} {runs.length === 1 ? "run" : "runs"} · estimated spend <span className="mono">{dollars(totalCost)}</span></>}
         </span>
       </div>
-      {shownError && <p className="error-text" role="alert">{shownError}</p>}
+      {list.isError && <LoadError what="Runs" error={list.error} />}
+      {resumeError && <p className="error-text" role="alert">{resumeError.message}</p>}
       {summary && <p role="alert">{summary}</p>}
-      <div className="wb-scroll" role="region" aria-label="Runs" tabIndex={0}>
-        <table className="plain-table">
+      <div className="wb-scroll wb-fixed" role="region" aria-label="Runs" tabIndex={0}>
+        <table className="plain-table phone-rows">
           <thead>
             <tr>
-              <th scope="col">Run ID</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Progress</th>
-              <th scope="col">Awaiting decision</th><th scope="col">Cost</th><th scope="col">Created</th>
+              <th scope="col">Run</th><th scope="col">Created</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col" className="r">Progress</th>
+              <th scope="col" className="r">Awaiting decision</th><th scope="col" className="r">Cost</th>
             </tr>
           </thead>
           <tbody>
-            {runs.map((r) => (
-              <tr key={r.run_id} aria-selected={r === chosen} {...activatable(() => { window.location.hash = `${here}?run=${encodeURIComponent(r.run_id)}`; showPanel(); })}>
-                <td className="mono">{r.run_id}</td>
-                <td>{runTypeLabel(r.run_type)}</td>
+            {runs.map((r) => {
+              const open = openInRun(r.run_id);
+              return (
+              <tr key={r.run_id} data-run={r.run_id} aria-selected={r === chosen} {...activatable(() => { window.location.hash = `#/argus/runs?run=${encodeURIComponent(r.run_id)}`; showPanel(); })}>
+                <td className="run-name">{label(r)}</td>
+                <td className="mono">{when(r.created_at)}</td>
+                <td className="run-type"><RunIcon type={r.run_type} />{runTypeLabel(r.run_type)}</td>
                 <td>
-                  <span className={`status-pill status-${r.status}`}>{r.status.replace(/_/g, " ")}</span>
+                  <StatusPill status={r.status} />
                   {r.params?.batch === true && " · batch"}
                   {isTrialRun(r) && <span title={TRIAL_TITLE}> · trial</span>}
                 </td>
-                <td className="mono">{r.completed_count}/{r.company_count}{r.failed_count > 0 && ` · ${r.failed_count} failed`}</td>
-                <td className="mono">{r.review_count}</td>
-                <td className="mono">{dollars(r.estimated_cost_usd)}</td>
-                <td className="mono">{when(r.created_at)}</td>
+                <td className="mono r" data-label="Progress">{r.company_count > 0 ? `${r.completed_count}/${r.company_count}` : "no items"}{r.failed_count > 0 && ` · ${r.failed_count} failed`}</td>
+                <td className={open ? "mono r run-open" : "mono r"} data-label="Awaiting decision">{open ?? "—"}</td>
+                <td className="mono r" data-label="Cost">{dollars(r.estimated_cost_usd)}</td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
         {list.isSuccess && runs.length === 0 && <p className="scr-empty">No runs{filter !== ALL ? " of this type" : ""} yet.</p>}

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { PROJECT, workbench, type Citation } from "../../lib/transitionWorkbench";
+import { Icon } from "../../components/Icon";
+import { apiMessage } from "../../lib/apiError";
 
 type Result = { source_id: string; title: string; url: string; snippet: string; authority_score: number };
 export type Approved = { source_id: string; title: string; isDoc: boolean };
@@ -40,7 +42,7 @@ export function ResearchPane({ agent, onDraft, onOpen }: {
       session.current ??= (await r.newSession(PROJECT)).session_id;
       return await f(session.current);
     } catch (e) {
-      setError((e as Error).message);
+      setError(apiMessage(e));
       return undefined;
     } finally {
       setBusy("");
@@ -58,7 +60,7 @@ export function ResearchPane({ agent, onDraft, onOpen }: {
       <h2 id="ti-research">Research agent &amp; authoritative sources</h2>
       <form className="toolbar" onSubmit={(e) => { e.preventDefault(); if (query.trim()) void withSession("search", async (sid) => setResults((await r.search(PROJECT, sid, query.trim())).results)); }}>
         <input type="search" aria-label="Search authoritative sources" placeholder="EUR-Lex, IEA, IRENA, ACT, SBTi…" value={query} onChange={(e) => setQuery(e.target.value)} className="ti-grow" />
-        <button type="submit" disabled={!!busy}>Search</button>
+        <button type="submit" disabled={!!busy} aria-busy={!!busy}><Icon name="Search" />Search</button>
         <label className="secondary ti-upload">
           Attach PDF
           <input type="file" accept="application/pdf" className="visually-hidden" onChange={(e) => {
@@ -68,7 +70,7 @@ export function ResearchPane({ agent, onDraft, onOpen }: {
           }} />
         </label>
       </form>
-      {busy && <p className="muted" role="status">Working…</p>}
+      {busy && <p className="muted loading" role="status">Working…</p>}
       {error && <p className="error-text" role="alert">{error}</p>}
       {results.length > 0 && (
         <ul className="ti-results">
@@ -96,7 +98,7 @@ export function ResearchPane({ agent, onDraft, onOpen }: {
         </ul>
       )}
       <div className="toolbar">
-        <button type="button" disabled={!approved.length || !!busy} onClick={() => void withSession("draft", async (sid) => {
+        <button type="button" disabled={!approved.length || !!busy} aria-busy={!!busy} onClick={() => void withSession("draft", async (sid) => {
           const res = await agent.run(sid, approved.map((a) => a.source_id));
           setDraft({ value: res.value, ungrounded: res.ungrounded, stored: res.proposal != null });
           onDraft();

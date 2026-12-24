@@ -1,11 +1,12 @@
-import type { FieldDefinition, FlowFile, FlowRow, PriorRun, RepeatRow, RunManifest } from "../types";
+import type { FlowFile, FlowRow, PriorRun, RepeatRow, RunManifest } from "../types";
+import { dateText } from "./runs.ts";
 
 // An Argus flow (#/argus/<flow_id>/<step>): step 1's text, as the spec writes it.
 
 export const flowHref = (flowId: string, step: number) => `#/argus/${flowId}/${step}`;
 export const checkHref = (flowId: string) => `#/argus/${flowId}/check`;
 
-/** The setup steps (spec research-workbench, slice 5): 1 Companies and documents, 3 Profile (the schema), then Check. */
+/** The setup steps (spec research-workbench, slice 5): 1 Companies, 3 Extraction Profile (the schema and the settings), then Check. */
 export type SetupStep = 1 | 3 | "check";
 
 /** Where a step's address stands in the three setup steps (the list pane's stepper): 0, 1 or 2. */
@@ -28,8 +29,11 @@ export function setupTarget(
   return { to: flowHref(flow.flow_id, (flow.step ?? 1) >= 3 ? 3 : 1) }; // a step that does not exist: the furthest one reached
 }
 
+/** The day of an earlier run, read in local time so that it never moves: `29 Nov 2026`. */
+export const priorDay = (p: Pick<PriorRun, "date">) => dateText(`${p.date}T00:00`);
+
 export const extractedBeforeText = (p: PriorRun | null) =>
-  p ? `${p.label} · ${p.date} · ${p.approved} approved · ${p.waiting} waiting` : "Never";
+  p ? `${p.label} · ${priorDay(p)} · ${p.approved} approved · ${p.waiting} waiting` : "Never";
 
 export const documentsText = (count: number, types: string[]) => (count ? `${count} (${types.join(", ")})` : "None");
 
@@ -40,21 +44,11 @@ export const matchedText = (problem: string | null) => (problem ? `● ${problem
 export const readingText = (f: { pages?: number | null; scanned_pages?: number | null }) =>
   f.pages == null ? "—" : f.scanned_pages ? `scanned, ${f.scanned_pages} ${f.scanned_pages === 1 ? "page needs" : "pages need"} OCR` : "born-digital";
 
-/** The line of step 2's "Ask these documents first" box. */
-export const askFirstLine = (files: { company_id: string; duplicate_of?: string | null }[]) => {
-  const real = files.filter((f) => !f.duplicate_of);
-  return `${real.length} ${real.length === 1 ? "document" : "documents"} · ${new Set(real.map((f) => f.company_id)).size} ${new Set(real.map((f) => f.company_id)).size === 1 ? "company" : "companies"}`;
-};
-
-export const continueLabel = (n: number) => `Continue with ${n} ${n === 1 ? "company" : "companies"}`;
 
 /** What was typed into a company form, without the fields left empty. */
 export const typedCompany = <T extends { name: string }>(form: T) =>
   Object.fromEntries(Object.entries(form).filter(([, v]) => String(v).trim())) as { name: string } & Partial<T>;
 
-/** The step a flow URL names: 1 when it names none, null when it names something that is not step 1 to 5. */
-export const stepFromUrl = (param: string | undefined): number | null =>
-  param === undefined ? 1 : /^[1-5]$/.test(param) ? Number(param) : null;
 
 /** Step 1: rows can be edited and removed until the flow has a run or a Start is being dispatched.
  * A `starting` flag older than a minute is left over from a Start that died, as the server reads it. */
@@ -63,6 +57,11 @@ export function companiesLocked(
 ): boolean {
   return !!flow.run_id || (flow.starting && now - Date.parse(flow.starting_at ?? flow.updated_at) < 60_000);
 }
+
+/** Step 1: the companies table is settled and its documents can be collected. A flow from before the list was confirmed
+ * by hand counts as confirmed once it got past step 1. */
+export const companiesConfirmed = (flow: { companies_confirmed?: boolean | null; step?: number }) =>
+  flow.companies_confirmed ?? (flow.step ?? 1) >= 3;
 
 /** Step 1 reads the flow again every 4 seconds only while its identity run can still change it. */
 export const identityPolls = (status: string | null | undefined) => status === "pending" || status === "running";
@@ -78,16 +77,47 @@ export const DOC_TYPES: [string, string][] = [
 ];
 export const docTypeLabel = (code: string) => DOC_TYPES.find(([c]) => c === code)?.[1] ?? code;
 
+/** The file types a document can have. */
+export const DOC_ACCEPT = ".pdf,.html,.htm,.txt,.xlsx";
+export const readable = (filename: string) => DOC_ACCEPT.split(",").some((x) => filename.toLowerCase().endsWith(x));
+
+const LEGAL = new Set("ag se sa nv plc inc corp corporation co company ltd limited llc group holding holdings spa asa ab oyj the kgaa gmbh".split(" "));
+const words = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+
+/** The one company a file's name points to: its ISIN, LEI, ticker or name as whole words, the longest match first.
+ * null when none or two fit equally well; then the user says whose it is. */
+export function companyOfFile<C extends { name: string; ticker?: string | null; isin?: string | null; lei?: string | null }>(filename: string, companies: C[]): C | null {
+  const file = ` ${words(filename.replace(/\.[^.]+$/, "")).join(" ")} `;
+  let best: C | null = null;
+  let length = 0;
+  for (const c of companies) {
+    const own = words(c.name);
+    const core = own.filter((w) => !LEGAL.has(w));
+    const terms = [(core.length ? core : own).join(" "), c.isin, c.lei, (c.ticker ?? "").length > 2 ? c.ticker : null];
+    const hit = Math.max(0, ...terms.map((t) => words(t ?? "").join(" ")).filter((t) => t && file.includes(` ${t} `)).map((t) => t.length));
+    if (hit > length) [best, length] = [c, hit];
+    else if (hit > 0 && hit === length) best = null;
+  }
+  return best;
+}
+
+/** The document type a file's name says, else the SEC annual report. */
+export function docTypeOfFile(filename: string): string {
+  const name = ` ${words(filename).join(" ")} `;
+  if (/ (10 ?k) /.test(name)) return "10-K";
+  if (/ (def ?14a|proxy) /.test(name)) return "DEF-14A";
+  if (/ transition /.test(name)) return "transition_plan";
+  if (/ (sustainability|esg|csr|nachhaltigkeitsbericht) /.test(name)) return "sustainability_report";
+  if (/ (annual report|geschaftsbericht) /.test(name)) return "annual_report";
+  return "10-K";
+}
+
 /** The id of a field added by hand, shaped like the server's own (`fld_` + 12 hex). Field definitions are keyed
  * by id across all schemas, so a counter (`field_3`) clashed with another schema's third field. */
 export const newFieldId = () =>
   `fld_${Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 
 
-/** What Release asks before it releases: a released version cannot be taken back. */
-export const releaseQuestion = (name: string, version: number, companies: number) =>
-  `Release ${name} v${version}? A released version cannot be changed or withdrawn.` +
-  (companies === 0 ? "" : ` It then extracts ${companies === 1 ? "1 company" : `all ${companies} companies`}.`);
 
 /** The company's own identifiers first, then the security master's that it doesn't already show. */
 const SEARCH_ENDED = ["completed", "partially_completed", "failed", "cancelled"];
@@ -119,13 +149,6 @@ export function continueFilesLabel(files: Pick<FlowFile, "company_id" | "state">
 
 export const previousYear = (today: Date) => today.getFullYear() - 1;
 
-/** Step 3's start button: a released schema (or fixed profile) runs on every company; a draft is tried on one.
- * `name` is null while the chosen schema is still loading, when whether it is a draft is not known yet. */
-export function startLabel(name: string | null, version: number | null, released: boolean, companies: number): string {
-  if (name === null) return "Loading schema…";
-  if (!released) return `Try ${name} on 1 company`;
-  return `Extract ${name}${version ? ` v${version}` : ""} for ${companies} ${companies === 1 ? "company" : "companies"}`;
-}
 
 /** Under step 3's start button for a draft: a trial covers one company, and Release is what makes it the full run. */
 export function draftHint(released: boolean, companies: number, canRelease: boolean): string | null {
@@ -146,8 +169,6 @@ export function identityStatus(runId: string | null | undefined, status: string 
   };
 }
 
-export const newDocsLine = (added: number) =>
-  added > 0 ? `${added} new ${added === 1 ? "document" : "documents"} since the last run` : null;
 
 /** Every company the repeat warning lists needs Skip or Run again before the run can start. */
 export const canStart = (rows: Pick<RepeatRow, "company_id" | "kind">[], repeat: Record<string, string>) =>
@@ -160,24 +181,7 @@ export function newestVersions<T extends { schema_id: string; version: number; n
   return [...newest.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const LIFECYCLE = new Set(["status", "version", "effective_from"]);
-const content = (f: object) =>
-  JSON.stringify(Object.keys(f).filter((k) => !LIFECYCLE.has(k)).sort().map((k) => [k, (f as Record<string, unknown>)[k]]));
 
-/** A released field version never changes (the registry refuses it), so an edited released field
- * becomes its next version, a draft. Unchanged and never-released fields keep theirs. */
-export function bumpChangedFields<S extends { fields: FieldDefinition[] }>(original: S | null, edited: S): S {
-  if (!original) return edited;
-  const before = new Map(original.fields.map((f) => [f.field_id, f]));
-  return {
-    ...edited,
-    fields: edited.fields.map((f) => {
-      const was = before.get(f.field_id);
-      if (!was || was.status !== "released" || content(was) === content(f)) return f;
-      return { ...f, version: (was.version ?? 1) + 1, status: "draft" as const };
-    }),
-  };
-}
 
 /** Calls `fn` unless a previous call is still running (then resolves at once): a double click sends once. */
 export function singleFlight<A extends unknown[]>(fn: (...args: A) => Promise<void>): (...args: A) => Promise<void> {
@@ -208,10 +212,4 @@ export function lastRunText(runs: RunTimes[]): string {
     : `The last run of this template took ${min} min and $${last.estimated_cost_usd.toFixed(2)} for ${companies}.`;
 }
 
-const TRANSITION_PLAN_TEMPLATE = "transition_plan_indicators";
 
-/** Step 3's template line: the transition-plan template counts its indicators apart from its supporting figures. */
-export function presetCountText(p: { preset_id: string; field_count: number }, indicators: number | null): string | null {
-  if (p.preset_id !== TRANSITION_PLAN_TEMPLATE) return `${p.field_count} fields`;
-  return indicators == null ? null : `${indicators} indicators + ${p.field_count - indicators} supporting figures`;
-}

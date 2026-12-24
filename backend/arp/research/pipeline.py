@@ -9,15 +9,18 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from arp.config import Settings
+from arp.db.company_universe import with_registry_ids
 from arp.db.fields import SchemaRegistry
 from arp.db.runs import RunStore
+from arp.db.session import transaction
 from arp.discovery.site_finder import build_web_search_client
+from arp.ingestion.edgar import without_stale_filings
 from arp.ingestion.registry import DocumentSourceRegistry
-from arp.job_runtime.batch_runner import BatchSinks, run_batch, run_company_batch
+from arp.job_runtime.batch_runner import BatchSinks, run_batch, run_company_batch, until_stopped
 from arp.job_runtime.job_manager import JobManager
-from arp.job_runtime.step_tally import tally_run
+from arp.job_runtime.step_tally import cancel_requested, tally_run
 from arp.platform.cost_tracker import combine_usage, estimate_cost_usd
-from arp.platform.llm.base import LLMClient, LLMUsage
+from arp.platform.llm.base import BatchRequestFailed, LLMClient, LLMUsage
 from arp.research.field_budget import request_budgeted_fields
 from arp.research.funnel import FunnelQuery, funnel_query
 from arp.research.funnel_thresholds import thresholds_for
@@ -157,7 +160,7 @@ async def _match_company(
     if screen is not None and theme.kind != "risk" and not any(
             (company.company_id, a.activity_id) in deep for a in theme.activities):  # no debate left to run
         return _from_screen(screen, budget)
-    documents = await registry.fetch_all(company)
+    documents = without_stale_filings(await registry.fetch_all(company))
     documents_by_id = {d.doc_id: d for d in documents}
     usages: list[LLMUsage] = []
     matches: list[CompanyMatch] = []
@@ -213,6 +216,8 @@ async def _match_company(
         )
         matches.append(match)
         usages.extend(activity_usages)
+    if not documents and (unread := registry.unread_error(company)) and all(m.evidence_status == "no_documents" for m in matches):
+        raise unread  # a report that could not be read is an error, not a missing report
     risk = None
     if theme.kind == "risk" and not screening:  # the screening phase has no final matches to assess
         risk, risk_usages = await assess_risk(theme, documents, matches, llm)
@@ -264,6 +269,8 @@ def create_theme_run(
     # run_company_batch, which reads the stored set) gets it too. API and CLI both create runs here.
     sectors = IssuerSectorStore(settings.postgres_dsn)
     companies = apply_master_all(companies, sectors)
+    with transaction(settings.postgres_dsn) as session:
+        companies = with_registry_ids(session, companies)
     job_manager = JobManager(run_store)
     manifest = job_manager.create_run(
         "theme",
@@ -386,7 +393,7 @@ async def _screen_companies(
         _save_screening(run_store, run_id, sc)
 
     async def worker(company: CompanyRef) -> Screening:
-        return Screening.of(company.company_id, await screen(company))
+        return Screening.of(company.company_id, await until_stopped(screen(company), run_store, run_id))
 
     sinks = BatchSinks(
         done=lambda: set(done), append_result=keep, append_error=lambda row: failed.update({row["key"]: row["error"]}))
@@ -472,11 +479,14 @@ async def execute_theme_run(
             requests_done = run_store.get_input(run_id, "field_requests")  # the pairs they resolved: a resume never asks twice
             if requests_done is not None:
                 resolved = {tuple(p) for p in requests_done}
-            elif field_budget and schema is not None:
-                resolved = await request_budgeted_fields(
-                    theme, screenings, schema, field_budget, {c.company_id: c for c in companies}, registry=registry, llm=llm,
-                    verifier_llm=verifier_llm, settings=settings, save=lambda sc: _save_screening(run_store, run_id, sc))
-                run_store.put_input(run_id, "field_requests", sorted(resolved))
+            elif field_budget and schema is not None and not cancel_requested():
+                try:
+                    resolved = await until_stopped(request_budgeted_fields(
+                        theme, screenings, schema, field_budget, {c.company_id: c for c in companies}, registry=registry, llm=llm,
+                        verifier_llm=verifier_llm, settings=settings, save=lambda sc: _save_screening(run_store, run_id, sc)), run_store, run_id)
+                    run_store.put_input(run_id, "field_requests", sorted(resolved))
+                except BatchRequestFailed:  # stopped: nothing is stored, a resume asks for all of them
+                    logger.info("run %s was stopped during its field requests", run_id)
             deep = deep_check_pairs(theme, screenings, budget, resolved) | resolved
         await run_company_batch(
             run_id,

@@ -4,10 +4,8 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithQuery as render } from "./withQuery";
 import { api } from "../src/api/client";
 import { ArgusFlow } from "../src/pages/ArgusFlow";
-import { centreStep } from "../src/pages/ProcessHub";
 import { StewardWorkflow } from "../src/pages/StewardWorkflow";
-import { TaxonomyLibrary } from "../src/pages/TaxonomyLibrary";
-import { Agent } from "../src/pages/Agent";
+import { AgentScreen } from "./AgentScreen";
 import { PanelHost } from "./PanelHost";
 import { ReviewControls } from "../src/components/ReviewControls";
 import * as reviewer from "../src/lib/reviewer";
@@ -24,18 +22,18 @@ const flow = (schema_choice: unknown) => ({
 });
 
 describe("Argus flow head (F1, app-layout-linear slice 5)", () => {
-  // The page title is no longer the chosen schema's name: the head reads `New extraction / <flow id>` (AC-54).
-  it("names the flow whether or not a schema is chosen", async () => {
+  // The page title is no longer the chosen schema's name: the head reads the page's name only (Steffen 2026-12-22).
+  it("names the page whether or not a schema is chosen", async () => {
     vi.spyOn(api, "getArgusFlow").mockResolvedValue(flow({ kind: "schema", schema_id: "sch_capex", version: 1 }) as never);
     vi.spyOn(api, "getSchema").mockResolvedValue({ name: "Transition capex facts" } as never);
     render(<ArgusFlow flowId="f1" param="1" />);
-    expect((await screen.findByRole("heading", { level: 1 })).textContent).toMatch(/^New extraction\s*\/\s*f1/);
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Companies");
   });
 
   it("keeps the same head while no schema is chosen", async () => {
     vi.spyOn(api, "getArgusFlow").mockResolvedValue(flow(null) as never);
     render(<ArgusFlow flowId="f1" param="1" />);
-    expect((await screen.findByRole("heading", { level: 1 })).textContent).toMatch(/^New extraction\s*\/\s*f1/);
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Companies");
   });
 });
 
@@ -48,37 +46,24 @@ describe("StewardIQ page titles (F8)", () => {
   });
 });
 
-describe("Taxonomies (F13)", () => {
-  it("shows the status as text with a marker", async () => {
-    vi.spyOn(api, "listTaxonomies").mockResolvedValue({
-      taxonomies: [{ taxonomy_id: "t1", name: "Electrolyser makers", derivation_method: "manual", version: 1, status: "ratified", ratified_by: "approver1", theme: { activities: [] } }],
-    } as never);
-    const { container } = render(<TaxonomyLibrary />);
-    await screen.findByText("ratified by approver1");
-    expect(container.querySelector(".status-dot[data-state='ratified']")).not.toBeNull();
-    expect(container.querySelector("td a")?.getAttribute("href")).toBe("#/taxonomy/theme/t1"); // the row opens the stepper instead of expanding
-  });
-});
-
 describe("Agent empty state (F10)", () => {
   it("offers example questions that fill the composer", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }))));
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
-    render(<Agent selected={null} onSelect={() => {}} canAsk focusToken={0} pendingAsk={null} onPendingAskTaken={() => {}} />);
-    const q = await screen.findByRole("button", { name: "What is our total equity exposure by sector?" });
+    render(<AgentScreen />);
+    const q = await screen.findByRole("button", { name: /What are the ten largest holdings in our DAX portfolio/ });
     fireEvent.click(q);
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("What is our total equity exposure by sector?");
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("What are the ten largest holdings in our DAX portfolio?");
   });
 
-  it("says Steps on the tab and in the placeholder when no plan is selected (AC-20)", async () => {
+  it("names the panes Steps and Sources and says what they will show before the first question (AC-20)", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }))));
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
-    render(<PanelHost><Agent selected={{ kind: "plan", id: "p1" }} onSelect={() => {}} canAsk focusToken={0} pendingAsk={null} onPendingAskTaken={() => {}} /></PanelHost>);
-    fireEvent.click(await screen.findByRole("tab", { name: "Steps" }));
-    expect(screen.getByText("The selected plan’s steps, changes and audit trail show here.")).toBeTruthy();
-    expect(screen.queryByRole("tab", { name: "Script" })).toBeNull();
+    render(<AgentScreen />);
+    expect((await screen.findByRole("tabpanel", { name: "Steps" })).textContent).toContain("The steps and sources of an answer show up here.");
+    expect(screen.getByRole("tabpanel", { name: "Sources" })).toBeTruthy();
   });
 });
 
@@ -101,32 +86,5 @@ describe("Review controls (F2, F11, F12)", () => {
     expect(screen.getByRole("option", { name: /RWE report \[Annual report \(SEC 10-K\)\]/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     expect(await screen.findByText(/29 Nov 2026, 09:05/)).toBeTruthy();
-  });
-});
-
-describe("Process board opening position (F3)", () => {
-  /** A board 5 cards wide: card i is 180 px wide at x = 200 i, in a window `width` px wide. */
-  function board(width: number) {
-    const ol = document.createElement("ol");
-    ol.style.paddingLeft = "0px";
-    ol.style.paddingRight = "0px";
-    let left = 0;
-    Object.defineProperty(ol, "scrollLeft", { configurable: true, get: () => left, set: (v: number) => (left = Math.max(0, Math.min(v, 1000 - width))) });
-    Object.defineProperty(ol, "clientWidth", { configurable: true, value: width });
-    ol.getBoundingClientRect = () => ({ left: 0, right: width, width, top: 0, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) });
-    for (let i = 0; i < 5; i++) {
-      const li = document.createElement("li");
-      li.getBoundingClientRect = () => ({ left: 200 * i - left, right: 200 * i - left + 180, width: 180, top: 0, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) });
-      ol.append(li);
-    }
-    document.body.append(ol);
-    return ol;
-  }
-
-  it("moves the cut card out of view and stays scrolled to the waiting step", () => {
-    const ol = board(400);
-    centreStep(ol, 3);
-    expect(ol.scrollLeft).toBe(580); // card 3 is now the first card
-    ol.remove();
   });
 });

@@ -1,20 +1,32 @@
 from __future__ import annotations
 
 import operator
+from itertools import product
 from typing import TYPE_CHECKING
 
 from arp.checks.formulas import apply as apply_formula
 from arp.checks.formulas import roll_forward, unit_group
+from arp.core.rule_formula import Fact, Facts, FormulaField, Read, Verdict, read_unit
 from arp.schemas.datapoints import (
     CheckOutcome,
     CheckResult,
     DataPointSchema,
     ExtractedField,
     FieldDefinition,
+    RuleQuestionAnswer,
     Severity,
     ValueState,
 )
-from arp.schemas.rules import ComputedRule, FieldRule, LabelRule, RequiresRule, SeriesRule, ThresholdRule, rule_inputs
+from arp.schemas.rules import (
+    ComputedRule,
+    FieldRule,
+    FormulaRule,
+    LabelRule,
+    RequiresRule,
+    SeriesRule,
+    ThresholdRule,
+    rule_inputs,
+)
 
 if TYPE_CHECKING:
     from arp.checks.types import CheckContext
@@ -39,9 +51,15 @@ _EXPRESSIONS = {
 
 
 def rule_sentence(rule: FieldRule, field_id: str, schema: DataPointSchema) -> str:
+    if isinstance(rule, FormulaRule):
+        return rule.sentence(schema.formula_fields())
     names = {f.field_id: f.name for f in schema.fields}
     n = lambda fid: names.get(fid, fid)  # noqa: E731 - unknown ids fall back to the id
-    if isinstance(rule, RequiresRule):
+    if isinstance(rule, RequiresRule) and rule.equals is None:
+        if rule.when is None:
+            return f"{n(field_id)} needs {n(rule.field)}"
+        body = f"needs {n(rule.field)}."
+    elif isinstance(rule, RequiresRule):
         body = f"needs {n(rule.field)} to be {format_value(rule.equals)}."
     elif isinstance(rule, ThresholdRule):
         body = "needs " + " and ".join(f"{n(c.field)} {c.op} {format_value(c.value)}" for c in rule.conditions) + "."
@@ -102,7 +120,7 @@ def _matches(r: ExtractedField, target) -> bool:
     return _num(r) == target if _is_num(target) else _same(_shown(r), target)
 
 
-def _pick(fid: str, row: ExtractedField, ctx: CheckContext, *, exact: bool = False) -> ExtractedField | None:
+def pick(fid: str, row: ExtractedField, ctx: CheckContext, *, exact: bool = False) -> ExtractedField | None:
     """The other field's row for this checked row (spec "Periods", order 1-4), or None. `exact`: only the row with the
     checked row's own period end counts."""
     rows = [r for r in ctx.record_fields if r.field_id == fid]
@@ -182,7 +200,7 @@ def _eval_computed(
     rule: ComputedRule, row: ExtractedField, ctx: CheckContext, names: dict[str, str], field_id: str
 ) -> tuple[bool | None, str]:
     """(passed, found part); passed is None when `skip_missing` and an input is missing."""
-    picked = {i: _pick(i, row, ctx, exact=rule.skip_missing) for i in rule.inputs}
+    picked = {i: pick(i, row, ctx, exact=rule.skip_missing) for i in rule.inputs}
     found, missing = _found_part(rule.inputs, picked, names, numeric=True)
     if _num(row) is None:
         missing.append(names[field_id])
@@ -217,7 +235,7 @@ def _eval(rule: FieldRule, row: ExtractedField, ctx: CheckContext, names: dict[s
     if isinstance(rule, ComputedRule):
         return _eval_computed(rule, row, ctx, names, field_id)
     ids = rule_inputs(rule)
-    picked = {i: _pick(i, row, ctx) for i in ids}
+    picked = {i: pick(i, row, ctx) for i in ids}
     numeric = isinstance(rule, ThresholdRule) or (isinstance(rule, RequiresRule) and _is_num(rule.equals))
     found, missing = _found_part(ids, picked, names, numeric=numeric)
     if missing:
@@ -225,25 +243,113 @@ def _eval(rule: FieldRule, row: ExtractedField, ctx: CheckContext, names: dict[s
     if isinstance(rule, ThresholdRule):
         ok = all(_OPS[c.op](_num(picked[c.field]), c.value) for c in rule.conditions)
     elif isinstance(rule, RequiresRule):
-        ok = _matches(picked[rule.field], rule.equals)
+        ok = rule.equals is None or _matches(picked[rule.field], rule.equals)
     else:  # LabelRule
         v = _shown(picked[rule.field])
         ok = not (isinstance(v, str) and v in rule.not_in)
     return ok, _detail(found, [])
 
 
+def _fact(r: ExtractedField, f: FormulaField) -> Fact:
+    page = r.citations[0].page if r.citations else None
+    if f.kind != "number":
+        shown = _shown(r)
+        return Fact(shown if isinstance(shown, bool if f.kind == "yes_no" else str) else None, page=page)
+    unit = None if r.canonical_value is None else read_unit(r.canonical_unit, percent=f.percent)  # a plain zero fits any unit
+    return Fact(_num(r), unit, page)
+
+
+def facts_for(row: ExtractedField, ctx: CheckContext) -> Facts:
+    """The rows a formula checked on `row` reads: of the row's period, or of the year it names. Never a value of another year.
+    A row without a period stands in for one of the row's period, but not where years are compared: it can be of any year."""
+    fields = {f.id: f for f in ctx.formula_fields}
+
+    def rows_of(read: Read) -> list[ExtractedField]:
+        rows = [r for r in ctx.record_fields if r.field_id == read.field_id and _found(r)]
+        same_period = [r for r in rows if r.period_end == row.period_end]
+        if read.all_rows:
+            return same_period
+        if read.years_back:
+            year = _year(row.period_end)
+            rows = [r for r in rows if year is not None and _year(r.period_end) == year - read.years_back]
+        elif read.field_id == row.field_id:
+            return [row]
+        else:
+            rows = same_period or [r for r in rows if r.period_end is None and not read.dated]
+        same_basis = [r for r in rows if r.basis == row.basis]
+        return same_basis if len(rows) > 1 and len(same_basis) == 1 else rows
+
+    def facts(read: Read) -> list[Fact]:
+        if not read.question:
+            return [_fact(r, fields[read.field_id]) for r in rows_of(read)]
+        answer = ctx.answers.get((row.period_end, read.question))
+        return [Fact(answer.answer == "yes", page=answer.page)] if answer else []
+
+    return facts
+
+
+OTHER_SECTOR = Verdict("does_not_apply", detail="Other sector.")
+
+
+def formula_verdict(rule: FormulaRule, row: ExtractedField, ctx: CheckContext) -> Verdict | None:
+    """What a formula rule says about one row of the field that holds it; None for a row without a value."""
+    if not ctx.company.is_in(rule.sectors):
+        return OTHER_SECTOR
+    return rule.verdict(ctx.formula_fields, facts_for(row, ctx)) if _found(row) else None
+
+
+def answers_read(rule: FormulaRule, row: ExtractedField, ctx: CheckContext) -> list[RuleQuestionAnswer]:
+    return [ctx.answers[key] for question in rule.questions() if (key := (row.period_end, question)) in ctx.answers]
+
+
+def question_to_ask(rule: FormulaRule, row: ExtractedField, ctx: CheckContext, asked: set[str]) -> str | None:
+    """The next question whose answer can change the result on this row, whatever the others turn out to be. `asked` holds the ones the
+    report was already asked, with or without an answer."""
+    if formula_verdict(rule, row, ctx) in (None, OTHER_SECTOR):
+        return None
+    still_open = [q for q in rule.questions() if q not in asked]
+    facts = facts_for(row, ctx)
+    results = {}
+    for guess in product((True, False), repeat=len(still_open)):
+        said = dict(zip(still_open, guess, strict=True))
+        results[guess] = rule.verdict(ctx.formula_fields, lambda read, said=said: [Fact(said[read.question])] if read.question in said else facts(read)).outcome
+    for i, question in enumerate(still_open):
+        if any(result != results[(*guess[:i], not guess[i], *guess[i + 1:])] for guess, result in results.items()):
+            return question
+    return None
+
+
+def _formula_result(rule: FormulaRule, row: ExtractedField, ctx: CheckContext) -> dict:
+    """The parts of the stored check; a broken rule with `note` and an unchecked one without `review` leave the value's way alone."""
+    verdict = formula_verdict(rule, row, ctx)
+    if verdict is None:
+        return {"outcome": CheckOutcome.NOT_APPLICABLE}
+    if verdict.outcome == "broken":
+        detail = f"{rule.sentence(ctx.formula_fields)}. Failed. {verdict.detail}".rstrip()
+        return {"outcome": CheckOutcome.FAIL, "severity": Severity.INFO if rule.if_broken == "note" else Severity.WARN, "detail": detail}
+    if verdict.outcome == "not_checked":
+        outcome = CheckOutcome.FAIL if rule.if_missing == "review" else CheckOutcome.NOT_APPLICABLE
+        return {"outcome": outcome, "reason": verdict.reason, "detail": f"Not checked. {verdict.detail}"}
+    return {"outcome": CheckOutcome.PASS if verdict.outcome == "kept" else CheckOutcome.NOT_APPLICABLE}
+
+
+def _rule_result(rule: FieldRule, spec: FieldDefinition, row: ExtractedField, ctx: CheckContext, names: dict[str, str]) -> dict:
+    if isinstance(rule, FormulaRule):
+        return {**_formula_result(rule, row, ctx), "answers": answers_read(rule, row, ctx)}
+    if not _found(row) or not (rule.when is None or _matches(row, rule.when)):
+        return {"outcome": CheckOutcome.NOT_APPLICABLE}
+    ok, part = _eval(rule, row, ctx, names, spec.field_id)
+    if ok is False:
+        return {"outcome": CheckOutcome.FAIL, "detail": f"{rule_sentence(rule, spec.field_id, ctx.schema).removesuffix('.')}. Failed. {part}"}
+    return {"outcome": CheckOutcome.NOT_APPLICABLE if ok is None else CheckOutcome.PASS}
+
+
 def evaluate_rules(spec: FieldDefinition, row: ExtractedField, ctx: CheckContext) -> list[CheckResult]:
-    """One WARN result per rule of `spec` for this row; FAIL details follow the spec's "Running rules"."""
+    """One result per rule of `spec` for this row; FAIL details follow the spec's "Running rules"."""
     names = {f.field_id: f.name for f in ctx.schema.fields}
-    out = []
-    for rule in spec.rules:
-        outcome, detail = CheckOutcome.NOT_APPLICABLE, ""
-        if _found(row) and (rule.when is None or _matches(row, rule.when)):
-            ok, part = _eval(rule, row, ctx, names, spec.field_id)
-            outcome = CheckOutcome.NOT_APPLICABLE if ok is None else CheckOutcome.PASS if ok else CheckOutcome.FAIL
-            detail = f"{rule_sentence(rule, spec.field_id, ctx.schema)} Failed. {part}" if ok is False else ""
-        out.append(CheckResult(
-            check_id=f"rule.{rule.rule_id}", layer=3, outcome=outcome, severity=Severity.WARN, detail=detail,
-            threshold_ref=f"{spec.field_id}:v{spec.version}:rules.{rule.rule_id}",
-        ))
-    return out
+    return [
+        CheckResult(**{
+            "check_id": f"rule.{rule.rule_id}", "layer": 3, "severity": Severity.WARN,
+            "threshold_ref": f"{spec.field_id}:v{spec.version}:rules.{rule.rule_id}", **_rule_result(rule, spec, row, ctx, names)})
+        for rule in spec.rules
+    ]

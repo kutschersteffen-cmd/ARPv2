@@ -17,7 +17,7 @@ from pathlib import Path
 from uuid import UUID
 
 import numpy as np
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -55,7 +55,6 @@ logger = logging.getLogger(__name__)
 
 EMBED_MODEL = "minilm"  # the key `chunk_embeddings.embed_model` uses for the registry's MiniLM
 _EMBED_BATCH = 64
-_INSERT_BATCH = 1000
 
 
 @dataclass
@@ -193,11 +192,9 @@ def _chunk_id(doc_id: str, parser_version: str, chunk: Chunk) -> str:
 
 def _insert(session: Session, model, rows: list[dict], key: str) -> int:
     """Inserts the rows nobody wrote before; returns how many that were."""
-    added = 0
-    for i in range(0, len(rows), _INSERT_BATCH):
-        stmt = insert(model).values(rows[i:i + _INSERT_BATCH]).on_conflict_do_nothing().returning(getattr(model, key))
-        added += len(session.execute(stmt).all())
-    return added
+    if not rows:
+        return 0
+    return len(session.execute(insert(model).on_conflict_do_nothing().returning(getattr(model, key)), rows).all())
 
 
 def _vectors(dsn: str, doc: SourceDocument, chunks: list[Chunk], sections: list[Section]) -> tuple[list[np.ndarray], int]:
@@ -257,6 +254,16 @@ def index_rows(settings: Settings, store: DocumentContentStore, rows: Iterable[D
     return counts
 
 
+def drop_document(session: Session, doc_id: str) -> None:
+    """Takes a document out of the index: its chunks with their vectors, and the sections no other document shares."""
+    c, s, e = DocumentChunkModel, DocumentSectionModel, ChunkEmbeddingModel
+    keys = session.scalars(select(c.content_key).where(c.doc_id == doc_id).distinct()).all()
+    session.execute(delete(e).where(e.chunk_id.in_(select(c.chunk_id).where(c.doc_id == doc_id))))
+    session.execute(delete(c).where(c.doc_id == doc_id))
+    session.execute(delete(s).where(s.content_key.in_(keys), ~select(c.chunk_id).where(c.section_id == s.section_id).exists()))
+    session.execute(delete(DocumentIndexStateModel).where(DocumentIndexStateModel.doc_id == doc_id))
+
+
 def resolve_company(settings: Settings, ref: str) -> UUID | None:
     """A registry company from its UUID (a merged-away one gives the company it went into), universe id (which may hold
     a colon, `ARP:<uuid>`), `SCHEME:value` or ticker."""
@@ -296,12 +303,16 @@ def _registry_rows(dsn: str, companies: list[UUID] | None, *, stale: bool = Fals
 def _load(row: Document, store: DocumentContentStore) -> SourceDocument | None:
     """The document's parsed text from the content store, parsing its local file first when the cache has none.
     shortcut: a web-sourced document nobody parsed yet counts as unreadable; fetching it is `arp documents warm`."""
+    from arp.ingestion.local_files import earlier_reading
+
     cached = store.latest(row.content_key) or _parse_local(row, store)
     if cached is None:
         return None
     version, parsed = cached
+    if kept := earlier_reading(store, row.content_key, version):
+        version, parsed = kept.parser_version, kept  # the reading the runs use (local_files.stored_reading)
     # An HTML filing has no pages: numbered text pages stand in, so a hit still says roughly where in the report it sits.
-    page_breaks = parsed.page_breaks or (text_page_breaks(parsed.full_text) if _is_html(row) else [])
+    page_breaks = parsed.page_breaks or (text_page_breaks(parsed.full_text) if is_html(row) else [])
     full_text = parsed.full_text.replace("\x00", " ")  # Postgres text cannot hold NUL; a space keeps every offset
     return SourceDocument(
         doc_id=row.doc_id, company_id=str(row.company_id), doc_type=DocType(row.doc_type), title=row.title,
@@ -309,7 +320,7 @@ def _load(row: Document, store: DocumentContentStore) -> SourceDocument | None:
         page_breaks=page_breaks, table_spans=parsed.table_spans, chart_pages=chart_pages_of(parsed.parse_report))
 
 
-def _is_html(row: Document) -> bool:
+def is_html(row: Document) -> bool:
     return (row.local_path or row.source_url or "").lower().split("?")[0].endswith((".htm", ".html", ".xhtml"))
 
 
@@ -318,7 +329,7 @@ def repage_row(settings: Settings, store: DocumentContentStore, row: Document) -
     chunk said page 1); returns how many chunks changed. Writes nothing for a document with real pages."""
     c, s = DocumentChunkModel, DocumentSectionModel
     dsn = require_dsn(settings)
-    if not _is_html(row):
+    if not is_html(row):
         return 0
     with transaction(dsn) as session:
         if (session.scalar(select(func.max(c.page)).where(c.doc_id == row.doc_id)) or 1) > 1:

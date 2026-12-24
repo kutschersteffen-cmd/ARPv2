@@ -171,7 +171,7 @@ import then refuses the database. Follow `arp-demo-pack/README.md`; in short:
 
 ```bash
 # First put the ARP_POSTGRES_DSN line from step 4 into backend/.env: the import reads it.
-cd <repo>/.. && python arp-demo-pack/reassemble.py    # ok .../arp-data-pack.tar.gz (375 MB, 5 parts, sha256 checked)
+cd <repo>/.. && python arp-demo-pack/reassemble.py    # ok .../arp-data-pack.tar.gz (388 MB, 5 parts, sha256 checked)
 export ARP_LAUNCH_HOME=${ARP_LAUNCH_HOME:-$HOME/.arp}; PGDATA=$ARP_LAUNCH_HOME/pgdata
 initdb -D "$PGDATA" -U arp -A trust -E UTF8
 printf "listen_addresses = ''\nunix_socket_directories = '%s'\n" "$PGDATA" >> "$PGDATA/postgresql.conf"
@@ -185,7 +185,7 @@ Every import line must start with `ok`
 (about 50 s; the first import after a chunker change takes several minutes more, about 9 in a 4-core cloud container, while
 the line `ok document index` brings the document index up to the new chunker and embeds the few chunks that need it); it also puts the lean Pyodide into `~/.arp/pyodide/`, so `ARP_PYODIDE_SOURCE` stays unset. A `FAIL` line:
 stop and report. The last command (about 90 s) fills the company ledger with the 1,200 MSCI World companies and ends with
-`1199 companies (...)`; run it once per import, a second run changes nothing.
+`1197 companies (...)`; run it once per import, a second run changes nothing.
 
 **Already imported before a new chunker** (the import printed no `ok document index` line): after pulling, run once from `backend/` `python -m arp documents index --stale`. It re-indexes only the documents
 the package had indexed, reuses the stored vectors where the text did not change, prints `vectors: <r> reused, <e> embedded`

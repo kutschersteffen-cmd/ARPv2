@@ -6,6 +6,9 @@ import type { components } from "../../../api/schema.gen";
 import { useContextSelection, useRowPick, type PanelSelection } from "../../../lib/contextPanel";
 import { useMe } from "../../../lib/reviewer";
 import { RANK, canRatify, e8Label } from "./reporting";
+import { Icon } from "../../../components/Icon";
+import { LoadError } from "../../../components/LoadError";
+import { apiMessage } from "../../../lib/apiError";
 
 type Audience = "external" | "internal_audit";
 type Framework = "fir_voice" | "uksc" | "srd2" | "sfdr";
@@ -26,7 +29,7 @@ const TOGGLE_LABELS: [keyof Toggles, string][] = [
 ];
 function download(path: string, name: string, setError: (e: string | null) => void) {
   setError(null);
-  downloadFile(api.stewardshipReportingUrl(path), name).catch((e: Error) => setError(e.message));
+  downloadFile(api.stewardshipReportingUrl(path), name).catch((e: Error) => setError(apiMessage(e)));
 }
 
 function LayerA({ role }: { role: string }) {
@@ -72,31 +75,33 @@ function LayerA({ role }: { role: string }) {
     <section aria-label="Layer A ledger">
       <div className="toolbar">
         <span className="muted">Audience:</span>
-        <button className={audience === "external" ? "nav-tab active" : "nav-tab"} aria-pressed={audience === "external"} onClick={() => setAudience("external")}>
-          External
-        </button>
-        {RANK[role] >= 1 && (
-          <button className={audience === "internal_audit" ? "nav-tab active" : "nav-tab"} aria-pressed={audience === "internal_audit"} onClick={() => setAudience("internal_audit")}>
-            Internal audit
+        <div className="seg" role="group" aria-label="Audience">
+          <button aria-pressed={audience === "external"} onClick={() => setAudience("external")}>
+            External
           </button>
-        )}
+          {RANK[role] >= 1 && (
+            <button aria-pressed={audience === "internal_audit"} onClick={() => setAudience("internal_audit")}>
+              Internal audit
+            </button>
+          )}
+        </div>
         {d && (
           <span className="muted" role="status">
             {d.column_count} columns · {d.row_count} rows · {d.masked_l3_count} held · {d.excluded_dialogues_count} {d.excluded_dialogues_count === 1 ? "dialogue" : "dialogues"} excluded
           </span>
         )}
-        <button className="secondary" onClick={() => download(`/layer-a.csv?audience=${audience}`, `voice_layer_a_${audience}.csv`, setError)}>
+        <button className="secondary" onClick={() => download(`/layer-a.csv?audience=${audience}`, `voice_layer_a_${audience}.csv`, setError)}><Icon name="Download" />
           Download CSV
         </button>
-        <button className="secondary" onClick={() => download(`/layer-a.pdf?audience=${audience}`, `voice_layer_a_${audience}.pdf`, setError)}>
+        <button className="secondary" onClick={() => download(`/layer-a.pdf?audience=${audience}`, `voice_layer_a_${audience}.pdf`, setError)}><Icon name="Download" />
           Download PDF
         </button>
       </div>
       {error && <p className="error-text" role="alert">{error}</p>}
-      {q.isError && <p className="error-text" role="alert">{(q.error as Error).message}</p>}
-      {q.isPending && <p className="muted" role="status">Loading…</p>}
+      {q.isError && <LoadError what="The ledger" error={q.error} />}
+      {q.isPending && <p className="muted loading" role="status">Loading…</p>}
       {d && d.rows.length === 0 && (
-        <p className="muted">No engagements in the ledger yet. Run `arp stewardship voice-demo-seed` for demo data.</p>
+        <p className="muted">No engagements in the ledger yet. <a href="#/engagements/new">Start an engagement</a></p>
       )}
       {d && d.rows.length > 0 && (
         <div className="table-wrap">
@@ -174,7 +179,7 @@ function LayerB() {
       setFlags(d.e8_flags as Flag[]);
       setError(null);
     },
-    onError: (e: Error) => setError(e.message),
+    onError: (e: Error) => setError(apiMessage(e)),
   });
   const save = useMutation({
     mutationFn: async (markdown: string) =>
@@ -184,7 +189,7 @@ function LayerB() {
       setSavedText(markdown);
       qc.invalidateQueries({ queryKey: ["stewardiq", "layer-b-runs"] });
     },
-    onError: (e: Error) => setError(e.message),
+    onError: (e: Error) => setError(apiMessage(e)),
     onSettled: () => {
       saving.current = false;
     },
@@ -205,7 +210,7 @@ function LayerB() {
       qc.invalidateQueries({ queryKey: ["stewardiq", "layer-b-runs"] });
     },
     onError: (e: Error, id) => {
-      setError(e.message);
+      setError(apiMessage(e));
       ratifyClicked.current.delete(id);
       setRatifying((s) => new Set([...s].filter((x) => x !== id)));
     },
@@ -241,7 +246,7 @@ function LayerB() {
             <div data-box="decision">
               {run.status === "draft" ? (
                 <>
-                  <button disabled={!mayRatify || ratifyPending} title={mayRatify ? "Ratify this report" : "Needs an approver who did not write it"} onClick={() => ratifyRun(run.report_run_id)}>Ratify</button>
+                  <button disabled={!mayRatify || ratifyPending} aria-busy={ratifyPending} title={mayRatify ? "Ratify this report" : "Needs an approver who did not write it"} onClick={() => ratifyRun(run.report_run_id)}>Ratify</button>
                   {!mayRatify && <p className="muted">Needs an approver who did not write it.</p>}
                 </>
               ) : <p>{run.status === "ratified" ? `Ratified by ${run.ratified_by ?? "—"}.` : `Status: ${run.status}.`}</p>}
@@ -272,7 +277,7 @@ function LayerB() {
             <input id={`layer-b-${k}`} type="checkbox" checked={!!toggles[k]} onChange={(e) => setToggles((t) => ({ ...t, [k]: e.target.checked }))} /> {label}
           </label>
         ))}
-        <button disabled={!canWrite || generate.isPending} onClick={() => generate.mutate()}>
+        <button disabled={!canWrite || generate.isPending} aria-busy={generate.isPending} onClick={() => generate.mutate()}><Icon name="Start" />
           Generate
         </button>
       </div>
@@ -288,7 +293,7 @@ function LayerB() {
       />
       <div className="toolbar">
         <span role="status" className={flags.length ? "error-text" : "muted"}>E8 style check: {e8Label(flags)}</span>
-        <button disabled={!canWrite || !text.trim() || save.isPending || text === savedText} onClick={saveDraft}>
+        <button disabled={!canWrite || !text.trim() || save.isPending || text === savedText} aria-busy={save.isPending} onClick={saveDraft}>
           {text === savedText ? "Saved" : "Save draft"}
         </button>
       </div>
@@ -304,7 +309,7 @@ function LayerB() {
       )}
       {error && <p className="error-text" role="alert">{error}</p>}
       <h3>Report runs</h3>
-      {runs.isError && <p className="error-text" role="alert">{(runs.error as Error).message}</p>}
+      {runs.isError && <LoadError what="The saved reports" error={runs.error} />}
       {runs.data && runs.data.length === 0 && <p className="muted">No saved reports yet.</p>}
       {runs.data && runs.data.length > 0 && (
         <div className="table-wrap">
@@ -362,11 +367,11 @@ export function StewardReporting() {
   const [layer, setLayer] = useState<"a" | "b">("a");
   return (
     <div>
-      <nav className="toolbar" aria-label="Reporting layers">
-        <button className={layer === "a" ? "nav-tab active" : "nav-tab"} aria-pressed={layer === "a"} onClick={() => setLayer("a")}>
+      <nav className="tabs" aria-label="Reporting layers">
+        <button aria-current={layer === "a" ? "page" : undefined} onClick={() => setLayer("a")}>
           Layer A ledger
         </button>
-        <button className={layer === "b" ? "nav-tab active" : "nav-tab"} aria-pressed={layer === "b"} onClick={() => setLayer("b")}>
+        <button aria-current={layer === "b" ? "page" : undefined} onClick={() => setLayer("b")}>
           Layer B narrative
         </button>
       </nav>
