@@ -7,7 +7,7 @@ entries never collide). Structured output uses Gemini's JSON mode with the model
 
 Caching: Gemini caches a shared request prefix of at least 4,096 tokens on its own (implicit caching);
 the cached share comes back as `cached_content_token_count` and is reported as cache_read_tokens.
-Explicit cache objects are not used (Gemini 4 Argon does not support them). Batch: no Gemini batch
+Explicit cache objects are not used (Gemini 4 Carbon does not support them). Batch: no Gemini batch
 client yet, so a batch run sends Gemini calls one by one (see llm/factory.py).
 
 Thinking shares max_output_tokens with the answer. An answer cut off there (finish_reason MAX_TOKENS) is
@@ -37,7 +37,7 @@ from pydantic_core import PydanticCustomError
 
 from arp.llm.cache import DiskLLMCache
 from arp.llm.langchain_client import _MAX_NETWORK_RETRIES, _drop_invalid_list_items, _format_validation_errors
-from arp.platform.llm.base import LLMClient, LLMUsage, T
+from arp.platform.llm.base import LLMClient, LLMUsage, ModelTimeout, T
 
 _MAX_OUTPUT_CAP = 65_536
 # A call that runs past its timeout raises one of these (httpx for sync calls, aiohttp/asyncio for async ones). The SDK
@@ -215,9 +215,9 @@ class GeminiClient(LLMClient):
                 if refreshed or not self._auth_refused(exc):
                     raise
                 stale, refreshed = used, True
-            except _TIMEOUTS:
+            except _TIMEOUTS as exc:
                 if timeouts >= self._timeout_retries:
-                    raise
+                    raise ModelTimeout(f"{self.model} did not answer in time") from exc
                 timeouts += 1
 
     async def complete_structured(

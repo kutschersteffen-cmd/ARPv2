@@ -3,6 +3,7 @@ through identifier aliases (`company_identifiers`)."""
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -10,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from arp.core.gics import sector_name
 from arp.db.company_merge import move_rows, refuse_unless_mergeable
 from arp.db.models import Company, CompanyIdentifier, IdScheme
 from arp.schemas.common import CompanyRef
@@ -71,6 +73,13 @@ def company_for(
         if value and normalise_identifier(scheme, value) and (found := _active(session, scheme, value)):
             return found
     return None
+
+
+def run_company(company: Company, company_id: str, activity_codes: list[str]) -> CompanyRef:
+    """A registry company as a run takes it, keyed `company_id`."""
+    return CompanyRef(
+        company_id=company_id, entity_id=company.id, name=company.name, country=company.country, sector=company.sector,
+        isic_code=company.isic_code, activity_codes=activity_codes, fiscal_year_end=company.fiscal_year_end, regimes=list(company.regimes or []))
 
 
 def company_for_ref(session: Session, ref: CompanyRef) -> UUID | None:
@@ -152,17 +161,23 @@ def ensure_universe_company(session: Session, universe_id: str, *, name: str | N
     return res.company_id
 
 
-def merge(session: Session, keep: UUID, drop: UUID) -> None:
+def merge(session: Session, keep: UUID, drop: UUID) -> Counter:
     """Re-points every row that references `drop` at `keep` (see `company_merge.move_rows`), then records `keep`
-    MERGED_INTO-aliased by `drop`'s id. Raises ValueError, changing nothing, when the pair cannot be merged."""
+    MERGED_INTO-aliased by `drop`'s id. `keep` takes over a country or sector it does not have. Returns the row counts of `move_rows`. Raises ValueError, changing nothing, when the pair cannot be merged."""
     refuse_unless_mergeable(session, keep, drop)
-    move_rows(session, keep, drop)
+    moved = move_rows(session, keep, drop)
+    kept, dropped = session.get_one(Company, keep), session.get_one(Company, drop)
+    kept.is_restricted = kept.is_restricted or dropped.is_restricted  # the guard on proposals must not get lost
+    kept.country = kept.country or dropped.country
+    if sector_name(kept.sector) == sector_name(None):  # `Unknown` counts as none
+        kept.sector = dropped.sector or kept.sector
     session.add(
         CompanyIdentifier(
             company_id=keep, scheme=IdScheme.MERGED_INTO, value=normalise_identifier(IdScheme.MERGED_INTO, str(drop))
         )
     )
     session.flush()
+    return moved
 
 
 def resolve_universe(companies: list[CompanyRef], session) -> tuple[list[CompanyRef], list[dict]]:

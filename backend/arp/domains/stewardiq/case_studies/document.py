@@ -37,7 +37,7 @@ class NothingReleased(Exception):
 
 
 def new_doc() -> dict:
-    return {"version": 0, "texts": {}, "figure": None, "released": dict.fromkeys(SLOTS)}
+    return {"version": 0, "texts": {}, "figure": None, "naming": "anonymous", "released": dict.fromkeys(SLOTS)}
 
 
 def slot_of(anonymous: bool) -> str:
@@ -55,8 +55,29 @@ def _written_by(current: dict | None, user: str) -> list[str]:
     return people if user in people else [*people, user]
 
 
-def edit(doc: dict, user: str, *, version: int, texts: dict[str, str | None], figure: dict | None, figure_sent: bool) -> dict:
-    """Saves texts (`None`: back to the record) and the figure choice (`None`: no figure) as `user`."""
+def outdated(doc: dict, record_texts: dict[str, str], newest_day: str) -> dict[str, str]:
+    """The parts a person wrote whose record changed since, each with the day the text was written before: the newest one
+    in the record, or the day of writing when a contact was logged later for an earlier day."""
+    return {
+        part: max(newest_day, text["at"][:10])
+        for part, text in doc["texts"].items()
+        if "record" in text and text["record"] != record_texts[part]
+    }
+
+
+def set_naming(doc: dict, naming: str) -> dict:
+    """The answer to `May we name the company?`: the slot that is shown, downloaded and used in reports."""
+    if naming not in SLOTS:
+        raise ValueError(f"Unknown naming: {naming}")
+    return {**copy.deepcopy(doc), "naming": naming}
+
+
+def edit(
+    doc: dict, user: str, *, version: int, texts: dict[str, str | None], figure: dict | None, figure_sent: bool,
+    record_texts: dict[str, str] | None = None, at: str = "",
+) -> dict:  # fmt: skip
+    """Saves texts (`None`: back to the record) and the figure choice (`None`: no figure) as `user`. A text keeps what the
+    record said when it was written (`record_texts`), so `outdated` can tell; sending the same text again confirms it."""
     for part, text in texts.items():
         if part not in LIMITS:
             raise ValueError(f"Unknown part: {part}")
@@ -73,6 +94,8 @@ def edit(doc: dict, user: str, *, version: int, texts: dict[str, str | None], fi
             out["texts"].pop(part, None)
         elif not current or current["value"] != text:
             out["texts"][part] = {"value": text, "authors": _written_by(current, user)}
+        if text is not None and record_texts is not None:
+            out["texts"][part] |= {"record": record_texts[part], "at": at}
     if figure_sent:
         current = out["figure"]
         if figure is None:
@@ -85,13 +108,13 @@ def edit(doc: dict, user: str, *, version: int, texts: dict[str, str | None], fi
 
 def release(
     doc: dict, version: Version, record_sha256: str, *, anonymous: bool, sha256: str, user_id: str, role: str, at: str,
-    identity_checked: bool,
+    identity_checked: bool, approves_own: bool = False,
 ) -> dict:  # fmt: skip
     """Freezes `version` in its slot. Order of the refusals: content not the one seen (StaleContent), no second person
     (ApprovalRefused), problems (HasProblems), anonymous without the confirmation (IdentityUnchecked)."""
     if sha256 != version.sha256:
         raise StaleContent
-    check_approval(authors=authors(doc), approver_id=user_id, approver_role=role, action=RELEASE_ACTION)
+    check_approval(authors=authors(doc), approver_id=user_id, approver_role=role, action=RELEASE_ACTION, approves_own=approves_own)
     if version.problems:
         raise HasProblems(version.problems)
     if anonymous and not identity_checked:

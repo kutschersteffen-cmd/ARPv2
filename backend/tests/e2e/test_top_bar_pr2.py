@@ -32,17 +32,17 @@ def _runs_stub(pg, runs, pattern="**/api/runs"):
 def test_ac28_running_status_is_run_blue(page):  # noqa: F811
     _runs_stub(page, [{"run_id": "e2e-run-blue", "run_type": "extraction", "status": "running"}], "**/api/runs*")
     _open(page, "/#/history")
-    pill = page.locator("tr", has_text="e2e-run-blue").locator(".status-pill").first
+    pill = page.locator('tr[data-run="e2e-run-blue"]').locator(".status-pill").first
     pill.wait_for()
     assert _style(pill, "color") == _probe(page, "--run")
-    sq = pill.evaluate("e => { const s = getComputedStyle(e, '::before'); return [s.width, s.height, s.borderRadius]; }")
-    assert sq == ["8px", "8px", "0px"], sq
+    box = pill.locator("svg.icon").bounding_box()  # the icon of the status takes the place of the square
+    assert box and [box["width"], box["height"]] == [16, 16], box
     assert pill.inner_text().strip() == "running"
 
 
-# theme-lab-unified (Proposal D): #/rdLab uses the locked 44px .tl-pd-screen-head bar with zero legacy isometric drawing.
-HEAD_BAR = ".tl-pd-screen-head"
-TITLE = ".tl-pd-screen-head h1"
+# #/rdLab has the fixed 44px page bar of every screen (Steffen 2026-12-22), without a drawing.
+HEAD_BAR = "main .page-bar"
+TITLE = "main .page-bar h1"
 
 
 def test_ac30_drawing_left_of_title(page):  # noqa: F811
@@ -61,8 +61,8 @@ def test_ac30b_drawing_shown_on_phone(page):  # noqa: F811
 def test_drawing_now_accent(page):  # noqa: F811
     _runs_stub(page, [{"run_id": "e2e-cal-now", "run_type": "taxonomy_research", "status": "running"}])
     _open(page, "/#/rdLab")
-    assert page.locator(".tl-pd-left .tl-pd-dot").count() >= 4
-    assert page.locator(".tl-pd-topbar").count() == 1
+    assert page.locator(".tb-nav .tb-dot").count() == 5
+    assert page.locator(HEAD_BAR).count() == 1
 
 
 @pytest.mark.parametrize("width", [1100, 1280, 1440])

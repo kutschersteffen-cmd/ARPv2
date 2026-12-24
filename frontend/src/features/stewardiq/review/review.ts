@@ -1,5 +1,5 @@
 import { typedApi, unwrap } from "../../../api/typedClient";
-import type { Me } from "../../../lib/reviewKeys";
+import { needsOther, type Me } from "../../../lib/reviewKeys";
 import type { S } from "../../../types";
 import { dateText, votesApi } from "../proxybeacon/votes";
 
@@ -19,7 +19,6 @@ export const KIND_LABELS: Record<ReviewItem["kind"], string> = {
 };
 
 const BODY = { note: "" };
-const same = (a: string | null | undefined, b: string) => (a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
 
 export type Verb = "Approve" | "Reject" | "Activate" | "Adopt" | "Decline" | "Ratify";
 
@@ -36,19 +35,27 @@ export const VERBS: Record<ReviewItem["kind"], Verb[]> = {
  * except a vote override's `Reject`, which only the person who requested the override may not press. */
 export function mayPress(item: ReviewItem, verb: Verb, me: Me | null): boolean {
   if (me?.role !== "approver") return false;
-  if (item.kind === "vote_override" && verb === "Reject") return !same(item.staged_by, me.user_id);
-  return !item.authors.some((a) => same(a, me.user_id));
+  if (item.kind === "vote_override" && verb === "Reject") return !needsOther(me, [item.staged_by]);
+  return !needsOther(me, item.authors);
 }
 
 /** The sentence under a row whose main decision the signed-in person may not take, else null. */
 export function needsLine(item: ReviewItem, me: Me | null): string | null {
   if (mayPress(item, VERBS[item.kind][0], me)) return null;
-  const author = me && item.authors.some((a) => same(a, me.user_id));
-  return author ? `Needs an approver other than ${me.user_id}` : "Needs an approver";
+  return me && needsOther(me, item.authors) ? `Needs an approver other than ${me.user_id}` : "Needs an approver";
 }
 
+/** The kind of an item, for an influence claim with the level that the second person confirms. */
+export function kindName(i: ReviewItem): string {
+  const level = i.kind === "triage_item" ? /^VOICE L(\d)/.exec(i.title)?.[1] : undefined;
+  return `${i.category_label ?? KIND_LABELS[i.kind]}${level ? `, level ${level}` : ""}`;
+}
+
+/** What the item is about: a triage title without the kind it starts with, which stands beside it. */
+export const titleOf = (i: ReviewItem): string => (i.kind === "triage_item" ? i.title.replace(/^[^:]{1,40}: (?=.)/, "").replace(/^PM note: /, "") : i.title);
+
 /** "<kind label> · <company>" over the title. */
-export const kindLine = (i: ReviewItem): string => [i.category_label ?? KIND_LABELS[i.kind], i.company].filter(Boolean).join(" · ");
+export const kindLine = (i: ReviewItem): string => [kindName(i), i.company].filter(Boolean).join(" · ");
 
 /** "Staged by <id> · 12 Dec" (UTC), without a date when the item has none. */
 export function stagedLine(i: ReviewItem): string {

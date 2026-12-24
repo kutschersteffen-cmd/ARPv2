@@ -1,4 +1,3 @@
-import { when } from "../lib/runs";
 import { FileImg, FileLink } from "../components/FileLink";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, downloadFile } from "../api/client";
@@ -22,14 +21,27 @@ import type {
   Tone,
 } from "../types";
 import { CHART_TYPES } from "../types";
-import { activatable } from "../lib/activatable";
+import { usePresentations } from "../components/PresentThread";
+import { longDate, type StepMark } from "../features/agent/answer";
+import { Mark } from "../features/agent/StepList";
 import { findingText, reviewSlide } from "../lib/findings";
 import { draftingLine } from "../lib/progress";
+import { WorkButton } from "../components/WorkButton";
+import { StatusPill } from "../components/StatusPill";
+import { Icon } from "../components/Icon";
+import { useConfirm } from "../lib/useConfirm";
+import { LoadError } from "../components/LoadError";
+import { apiMessage } from "../lib/apiError";
 
 const AUDIENCE_LEVELS: AudienceLevel[] = ["executive", "technical", "general"];
 const TONES: Tone[] = ["formal", "conversational", "persuasive", "neutral_analytical"];
 const OUTPUT_FORMATS: OutputFormat[] = ["pptx", "pdf", "house_deck"];
 const FORMAT_LABELS: Partial<Record<OutputFormat, string>> = { house_deck: "House deck (PDF + PPTX)" };
+/** How a presentation stands, as the list shows it. */
+const STATUS: Record<string, [StepMark, string]> = {
+  pending: ["run", "Drafting"], planning: ["run", "Drafting"], plan_ready: ["wait", "Your approval"], storyline_ready: ["wait", "Your approval"],
+  rendering: ["run", "Building"], completed: ["ok", "Ready"], failed: ["flag", "Failed"],
+};
 const LAYOUT_HINTS: SectionLayoutHint[] = ["standard", "chart_focus", "text_only", "section_header"];
 
 function narrativeToText(narrative: ContentItem[]): string {
@@ -62,21 +74,21 @@ function groupBySlide(findings: Finding[]): [number, string[]][] {
 /** A deck file's download link; when a slide still needs review, the refusal comes with a button that approves
  * that slide and downloads again. */
 function DeckDownload({ reportId, file }: { reportId: string; file: string }) {
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Error | null>(null);
   const [approving, setApproving] = useState(false);
   const url = api.reportDownloadUrl(reportId, file);
   const download = () => {
-    setError("");
-    return downloadFile(url, file).catch((err: Error) => setError(err.message));
+    setError(null);
+    return downloadFile(url, file).catch(setError);
   };
-  const slide = reviewSlide(error);
+  const slide = error && reviewSlide(error.message);
   async function approve(n: number) {
     setApproving(true);
     try {
       await api.approveSlide(reportId, n);
       await download();
     } catch (err) {
-      setError((err as Error).message);
+      setError(err as Error);
     } finally {
       setApproving(false);
     }
@@ -89,12 +101,12 @@ function DeckDownload({ reportId, file }: { reportId: string; file: string }) {
       {error && (
         <span className="error-text" role="alert">
           {" "}
-          {slide === null ? error : `Slide ${slide} needs review.`}
+          {slide === null ? apiMessage(error) : `Slide ${slide} needs review.`}
         </span>
       )}
       {slide !== null && (
-        <button type="button" onClick={() => approve(slide)} disabled={approving}>
-          {approving ? "Approving..." : `Approve slide ${slide}`}
+        <button type="button" onClick={() => approve(slide)} disabled={approving} aria-busy={approving}>
+          Approve slide {slide}
         </button>
       )}
     </>
@@ -145,7 +157,7 @@ function SectionEditor({ index, section, last, onPatch, onMove, onRemove }: {
         </label>
         <button className="link-button" onClick={() => onMove(index, -1)} disabled={index === 0}>&uarr; up</button>
         <button className="link-button" onClick={() => onMove(index, 1)} disabled={last}>&darr; down</button>
-        <button className="danger" onClick={() => onRemove(index)}>Remove</button>
+        <button className="danger" onClick={() => onRemove(index)}><Icon name="Remove" />Remove</button>
       </div>
     </div>
   );
@@ -167,7 +179,7 @@ function SlideEditor({ index, slide, last, approved, templated, onPatch, onMove,
         <div className="toolbar">
           <button className="link-button" onClick={() => onMove(index, -1)} disabled={index === 0}>&uarr; up</button>
           <button className="link-button" onClick={() => onMove(index, 1)} disabled={last}>&darr; down</button>
-          <button className="danger" onClick={() => onRemove(index)}>Remove</button>
+          <button className="danger" onClick={() => onRemove(index)}><Icon name="Remove" />Remove</button>
         </div>
       )}
     </div>
@@ -205,12 +217,15 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const reportsHeading = useRef<HTMLHeadingElement>(null);
+  const wanted = useRef(openId); // the report the address names: a late answer for another one, or for a discarded one, is dropped
   const [error, setError] = useState<string | null>(null);
+  const [unread, setUnread] = useState<Error | null>(null); // why the list could not be read
+  const [formError, setFormError] = useState<string | null>(null); // of the plan made by hand, next to its button
   const [manifest, setManifest] = useState<ReportManifest | null>(null);
   const [plan, setPlan] = useState<ReportPlan | null>(null);
   const [storyline, setStoryline] = useState<Storyline | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
-  const [reports, setReports] = useState<ReportManifest[]>([]);
+  const [reports, setReports] = useState<ReportManifest[] | null>(null); // null: not read yet
 
   // Preview state -- a docked thumbnail strip + click-to-enlarge modal for
   // whichever completed report was last opened for preview.
@@ -222,6 +237,8 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
   const [enlargedPage, setEnlargedPage] = useState<number | null>(null);
   const [picked, setPicked] = useState<number | null>(null); // the section or slide open in the panel's Slide tab
   const showPanel = useContext(PanelShowContext);
+  const { rows: threads } = usePresentations();
+  const chats = new Set(threads.map((t) => t.report_id)); // these open as a conversation, the others in the builder below
 
   useEffect(() => {
     refreshReports();
@@ -232,40 +249,41 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
     try {
       const res = await api.listReports();
       setReports(res.reports);
-    } catch {
-      /* best-effort */
+      setUnread(null);
+    } catch (err) {
+      setUnread(err as Error);
     }
   }
 
   async function handleDatasetUpload(file: File) {
-    setError(null);
+    setFormError(null);
     try {
       const ds = await api.uploadReportDataset(file);
       setDatasets((prev) => [...prev, ds]);
     } catch (err) {
-      setError((err as Error).message);
+      setFormError(apiMessage(err));
     }
   }
 
   async function handleTemplateUpload(file: File) {
-    setError(null);
+    setFormError(null);
     try {
       const style = await api.uploadReportTemplate(file);
       setTemplate(style);
       setTemplates((prev) => [style, ...prev]);
     } catch (err) {
-      setError((err as Error).message);
+      setFormError(apiMessage(err));
     }
   }
 
   async function draftPlan() {
     if (!title.trim() || !notes.trim()) {
-      setError("Title and qualitative notes are required.");
+      setFormError("Title and qualitative notes are required.");
       return;
     }
     setBusy(true);
     setDrafting(true);
-    setError(null);
+    setFormError(null);
     setPlan(null);
     setStoryline(null);
     setFindings([]);
@@ -300,16 +318,20 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
       else setPlan(await api.getReportPlan(m.report_id));
       refreshReports();
     } catch (err) {
-      setError((err as Error).message);
+      setFormError(apiMessage(err));
     } finally {
       setBusy(false);
       setDrafting(false);
     }
   }
 
+  const { ask, dialog } = useConfirm();
+  const askDiscard = (reportId: string) => ask({ title: "Discard this draft?", text: "The draft and its slides are deleted.", yes: "Discard", no: "Cancel" }, () => void discardReport(reportId));
+
+  const [discarding, setDiscarding] = useState<string | null>(null);
   async function discardReport(reportId: string) {
-    if (!window.confirm("Discard this draft?")) return;
     setError(null);
+    setDiscarding(reportId);
     try {
       await api.deleteReport(reportId);
       reportsHeading.current?.focus(); // the row and its button are about to go: keep the keyboard in this section
@@ -319,9 +341,15 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
         setStoryline(null);
         setFindings([]);
       }
+      if (openId === reportId) {
+        wanted.current = undefined;
+        onOpen(null);
+      }
       refreshReports();
     } catch (err) {
-      setError((err as Error).message);
+      setError(apiMessage(err));
+    } finally {
+      setDiscarding(null);
     }
   }
 
@@ -331,22 +359,26 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
     try {
       // The plan alone lists the sections, so a manifest that cannot be read does not hide them.
       const m = await api.getReport(reportId).catch(() => null);
+      if (wanted.current !== reportId) return;
       setManifest(m);
       const house = m?.output_format === "house_deck";
       const opened = house ? null : await api.getReportPlan(reportId).catch(() => null);
+      if (wanted.current !== reportId) return;
       if (m === null && opened === null) throw new Error("The report could not be opened.");
       setPlan(opened);
       const [deck, found] = house
         ? await Promise.all([api.getStoryline(reportId).catch(() => null), api.getReportFindings(reportId)])
         : [null, { findings: [] }];
+      if (wanted.current !== reportId) return;
       setStoryline(deck);
       setFindings(found.findings);
     } catch (err) {
-      setError((err as Error).message);
+      if (wanted.current === reportId) setError(apiMessage(err));
     }
   }
 
   useEffect(() => {
+    wanted.current = openId;
     if (openId) void openReport(openId);
     else {
       setManifest(null);
@@ -366,7 +398,7 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
       const saved = await api.updateReportPlan(manifest.report_id, plan);
       setPlan(saved);
     } catch (err) {
-      setError((err as Error).message);
+      setError(apiMessage(err));
     } finally {
       setBusy(false);
     }
@@ -381,7 +413,7 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
       setManifest(m);
       refreshReports();
     } catch (err) {
-      setError((err as Error).message);
+      setError(apiMessage(err));
     } finally {
       setBusy(false);
     }
@@ -409,7 +441,7 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
     try {
       setStoryline(await api.updateStoryline(manifest.report_id, storyline));
     } catch (err) {
-      setError((err as Error).message);
+      setError(apiMessage(err));
     } finally {
       setBusy(false);
     }
@@ -427,7 +459,7 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
       setFindings((await api.getReportFindings(m.report_id)).findings);
       refreshReports();
     } catch (err) {
-      setError((err as Error).message);
+      setError(apiMessage(err));
       api.getReport(manifest.report_id).then(setManifest).catch(() => undefined);
       api.getStoryline(manifest.report_id).then(setStoryline).catch(() => undefined);
     } finally {
@@ -462,7 +494,7 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
       const res = await api.getReportPreview(reportId);
       setPreviewPageCount(res.page_count);
     } catch (err) {
-      setPreviewError((err as Error).message);
+      setPreviewError(apiMessage(err));
     } finally {
       setPreviewLoading(false);
     }
@@ -499,7 +531,7 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
     if (previewReportId !== null) {
       tabs.source = (
         <div className="preview-source">
-          {previewLoading && <p className="muted">Rendering preview...</p>}
+          {previewLoading && <p className="muted loading">Rendering preview...</p>}
           {previewError && <p className="error-text" role="alert">{previewError}</p>}
           {!previewLoading && !previewError && previewPageCount === 0 && <p className="muted">No pages to show.</p>}
           {!previewLoading && !previewError && previewPageCount > 0 && (
@@ -536,6 +568,45 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
   const listedFindings = groupBySlide(findings);
 
   return (
+    <>
+      {dialog}
+      <h2 ref={reportsHeading} tabIndex={-1} className="visually-hidden">All presentations</h2>
+      {unread ? <LoadError what="The presentations" error={unread} onRetry={refreshReports} />
+        : !reports ? <p className="ag-lead loading" role="status">Loading the presentations…</p>
+        : <p className="ag-lead">{reports.length === 0 ? "No presentations yet. Start one in the box below." : "Start a new one in the box below, or open one of these."}</p>}
+      {error && <p className="error-text" role="alert">{error}</p>}
+      {reports && reports.length > 0 && (
+        <div className={openId ? "ag-rows ag-picker" : "ag-rows"} tabIndex={0} role="region" aria-label="All presentations">
+          <table aria-label="Presentations">
+            <thead><tr><th>Title</th><th className="ag-wide">Created</th><th>Status</th><th><span className="visually-hidden">Actions</span></th></tr></thead>
+            <tbody>
+              {reports.map((r) => {
+                const [mark, text] = STATUS[r.status] ?? ["idle", r.status];
+                const title = r.title || "Untitled";
+                return (
+                  <tr key={r.report_id} aria-current={r.report_id === openId ? "true" : undefined}>
+                    <td>{chats.has(r.report_id) ? <a href={`#/agent/presentation/${encodeURIComponent(r.report_id)}`}>{title}</a> : <button type="button" onClick={() => onOpen(r.report_id)}>{title}</button>}</td>
+                    <td className="ag-wide ag-date">{longDate(r.created_at)}</td>
+                    <td><span className="ag-status"><Mark mark={mark} />{text}</span></td>
+                    <td className="ag-num">
+                      {/* a failed row that still has an output was finished once (its re-render failed): not a draft */}
+                      {(r.status === "plan_ready" || r.status === "storyline_ready" || (r.status === "failed" && !r.output_filename)) && (
+                        <button type="button" disabled={discarding !== null} aria-busy={discarding === r.report_id} onClick={() => askDiscard(r.report_id)}>Discard</button>
+                      )}
+                      {r.status === "completed" && (
+                        <>
+                          <WorkButton className="ag-wide" onClick={() => openPreview(r.report_id, r.title)}>Preview</WorkButton>{" "}
+                          <FileLink url={api.reportDownloadUrl(r.report_id)} name={r.report_id}>Download</FileLink>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     <div className="page scr-page scr-flat">
     <div className="page-body">
 
@@ -685,11 +756,11 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
           <textarea rows={2} value={freeInstructions} onChange={(e) => setFreeInstructions(e.target.value)} placeholder="lead with the risk section, one chart per slide max..." />
         </label>
 
-        <button onClick={draftPlan} disabled={busy}>
-          {drafting ? "Drafting…" : outputFormat === "house_deck" ? "Draft storyline" : "Draft content plan"}
+        <button onClick={draftPlan} disabled={busy} aria-busy={busy}>
+          {outputFormat === "house_deck" ? "Draft storyline" : "Draft content plan"}
         </button>
         {drafting && <ElapsedLine text={(seconds) => draftingLine(outputFormat, seconds)} />}
-        {error && <p className="error-text" role="alert">{error}</p>}
+        {formError && <p className="error-text" role="alert">{formError}</p>}
       </section>
       </details>
 
@@ -697,7 +768,7 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
         <section className="card">
           <div className="section-heading">
             <h2>3. Review &amp; render</h2>
-            {manifest && <span className={`status-pill status-${manifest.status}`}>{manifest.status}</span>}
+            {manifest && <StatusPill status={manifest.status} />}
           </div>
 
           <label className="field-label">
@@ -723,8 +794,8 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
 
           {manifest && (
             <div className="toolbar">
-              <button onClick={savePlan} disabled={busy}>Save plan changes</button>
-              <button onClick={render} disabled={busy}>Render {manifest.output_format}</button>
+              <button onClick={savePlan} disabled={busy} aria-busy={busy}><Icon name="Save" />Save plan changes</button>
+              <button onClick={render} disabled={busy} aria-busy={busy}>Render {manifest.output_format}</button>
               {manifest.status === "completed" && (
                 <>
                   <button className="link-button" onClick={() => openPreview(manifest.report_id, plan.title || manifest.title)}>
@@ -745,7 +816,7 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
         <section className="card">
           <div className="section-heading">
             <h2>3. Storyline</h2>
-            <span className={`status-pill status-${manifest.status}`}>{manifest.status}</span>
+            <StatusPill status={manifest.status} />
           </div>
           <p className="help-text">One takeaway headline per slide. Read top to bottom, they should tell the whole argument.</p>
 
@@ -776,18 +847,18 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
                 <button className="link-button" onClick={() => setStoryline({ ...storyline, slides: [...storyline.slides, { headline: "", subheading: "", purpose: "", source_refs: [], visual: null, chart_kind: null, rationale: "", section: null, kicker: "" }] })}>
                   + Add headline
                 </button>
-                <button onClick={saveStoryline} disabled={busy}>Save</button>
+                <button onClick={saveStoryline} disabled={busy} aria-busy={busy}><Icon name="Save" />Save</button>
                 <button
                   onClick={approveAndBuild}
-                  disabled={busy || storyline.slides.length === 0 || storyline.slides.some((s) => !s.headline.trim())}
+                  disabled={busy || storyline.slides.length === 0 || storyline.slides.some((s) => !s.headline.trim())} aria-busy={busy}
                   title={storyline.slides.some((s) => !s.headline.trim()) ? "Every slide needs a headline" : undefined}
-                >
-                  {busy ? "Building..." : "Approve & build"}
+                ><Icon name="Approve" />
+                  Approve & build
                 </button>
               </>
             )}
             {storyline.approved && manifest.status === "failed" && (
-              <button onClick={approveAndBuild} disabled={busy}>{busy ? "Building..." : "Retry build"}</button>
+              <button onClick={approveAndBuild} disabled={busy} aria-busy={busy}><Icon name="Refresh" />Retry build</button>
             )}
             {manifest.has_deck && <a href={`#/agent/refine/deck/${encodeURIComponent(manifest.report_id)}`} className="button-link">Refine in Agent</a>}
             {manifest.status === "completed" && (
@@ -820,66 +891,6 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
           )}
         </section>
       )}
-
-      <section className="card">
-        <h2 ref={reportsHeading} tabIndex={-1}>Previous reports</h2>
-        {reports.length === 0 && <p className="muted">No reports generated yet.</p>}
-        {reports.length > 0 && (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Title</th>
-                  <th>Format</th>
-                  <th>Status</th>
-                  <th>Created</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {reports.map((r) => (
-                  <tr key={r.report_id} className="clickable-row" {...activatable(() => onOpen(r.report_id))}>
-                    <td>{r.title}</td>
-                    <td>{r.output_format}</td>
-                    <td><span className={`status-pill status-${r.status}`}>{r.status}</span></td>
-                    <td className="mono">{when(r.created_at)}</td>
-                    <td>
-                      {(r.status === "plan_ready" || r.status === "storyline_ready") && (
-                        <button className="link-button" style={{ marginRight: 10 }} onClick={(e) => { e.stopPropagation(); onOpen(r.report_id); }}>
-                          Open
-                        </button>
-                      )}
-                      {/* a failed row that still has an output was finished once (its re-render failed): not a draft */}
-                      {(r.status === "plan_ready" || r.status === "storyline_ready" || (r.status === "failed" && !r.output_filename)) && (
-                        <button className="link-button" onClick={(e) => { e.stopPropagation(); discardReport(r.report_id); }}>
-                          Discard
-                        </button>
-                      )}
-                      {r.status === "completed" && (
-                        <>
-                          <button
-                            className="link-button"
-                            style={{ marginRight: 10 }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openPreview(r.report_id, r.title);
-                            }}
-                          >
-                            Preview
-                          </button>
-                          <FileLink url={api.reportDownloadUrl(r.report_id)} name={r.report_id}>
-                            Download
-                          </FileLink>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
     </div>
 
     {enlargedPage && previewReportId && (
@@ -896,5 +907,6 @@ export function ReportBuilder({ openId, onOpen, onSelection }: {
       </Modal>
     )}
     </div>
+    </>
   );
 }

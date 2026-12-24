@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { COMPANY_ERRORS_SHOWN } from "../lib/runs";
 import type { RunFailure } from "../types";
+import { apiMessage } from "../lib/apiError";
 
 // Mounted only while its Run History row is open, so every open fetches once.
 export function FailureDetails({ runId }: { runId: string }) {
@@ -13,14 +14,14 @@ export function FailureDetails({ runId }: { runId: string }) {
     api
       .getRunFailure(runId)
       .then((f) => live && setFailure(f))
-      .catch((err) => live && setError((err as Error).message));
+      .catch((err) => live && setError(apiMessage(err)));
     return () => {
       live = false;
     };
   }, [runId]);
 
   if (error) return <p role="alert" className="error-text">{error}</p>;
-  if (!failure) return <p className="muted">Loading…</p>;
+  if (!failure) return <p className="muted loading">Loading…</p>;
 
   const shown = failure.company_errors.slice(0, COMPANY_ERRORS_SHOWN);
   const more = failure.company_errors.length - shown.length;

@@ -97,7 +97,7 @@ function Conflicts({ block }: { block: BacktestBlock }) {
 const statusText = (run: Backtest): string =>
   run.status === "done" ? `Done: ${run.total?.items ?? 0} items` : run.status === "failed" ? `Failed: ${run.error ?? "no reason given"}` : run.status === "queued" ? "Queued…" : "Running…";
 
-/** The fourth view of `#/proxybeacon/policy`: a guideline version run over past seasons, against another version. */
+/** `#/proxybeacon/policy?view=seasons`: a guideline version run over past seasons, against another version. */
 export function BacktestView({ policy, canWrite }: { policy: PolicyState; canWrite: boolean }) {
   const qc = useQueryClient();
   const versions = useMemo(() => [...policy.versions.map((v) => v.version)].sort((a, b) => b - a), [policy.versions]);
@@ -155,7 +155,7 @@ export function BacktestView({ policy, canWrite }: { policy: PolicyState; canWri
             </select>
           </div>
         )}
-        <button type="button" disabled={!ready} onClick={() => start.mutate()}>Start backtest</button>
+        <button type="button" disabled={!ready || start.isPending} aria-busy={start.isPending} onClick={() => start.mutate()}>Start backtest</button>
       </div>
       {years.length === 0 && <p className="muted">Name at least one season, such as 2025.</p>}
       {unread.length > 0 && <p className="error-text" role="alert">Not a season, left out: {unread.join(", ")}. Seasons are years from 1990 to 2100.</p>}

@@ -32,9 +32,10 @@ updates:
       python-deps:
         update-types: ["minor", "patch"]
     ignore:
-      # docling pins Pillow 12.x (accepted CVEs in .github/allowlists/trivy.ignore); lift when docling allows 13.
-      - dependency-name: "pillow"
-        update-types: ["version-update:semver-major"]
+      # Later docling-parse versions read some reports worse, and CI does not see all of it (backend/pyproject.toml,
+      # PR 1055): raise it by hand, with a comparison.
+      - dependency-name: "docling-parse"
+        versions: [">=7.24"]
 
   - package-ecosystem: npm
     directories: ["/frontend", "/sandbox"]
@@ -43,3 +44,8 @@ updates:
     groups:
       npm-deps:
         update-types: ["minor", "patch"]
+    ignore:
+      # Vitest 5.1.2 cannot read a file upload under jsdom 31.3 ("cannot read the bytes of a jsdom Blob"), so every
+      # upload test fails. Take this out when a later Vitest release passes with it.
+      - dependency-name: "jsdom"
+        versions: [">=31.3"]

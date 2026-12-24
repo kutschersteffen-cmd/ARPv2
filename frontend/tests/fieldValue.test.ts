@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { failedChecks, isReleased, isZero, routeLabel, valueLabel, valueText, withEditedValue } from "../src/lib/fieldValue.ts";
+import { codeText, failedChecks, fxSource, isZero, routeLabel, valueLabel, valueText, withEditedValue, writtenAmount } from "../src/lib/fieldValue.ts";
 import { isTrialRun } from "../src/lib/runs.ts";
 
 const f = (o: object) => ({ field_id: "x", field_name: "X", value: null, ...o }) as never;
@@ -14,14 +14,24 @@ test("valueLabel by state", () => {
 });
 
 test("valueLabel drops the unit from a yes/no value", () => {
-  assert.equal(valueLabel(f({ value_state: "found", value: true, unit: "%" })), "true");
-  assert.equal(valueLabel(f({ value_state: "found", value: false, unit: "€ million; % of total revenue" })), "false");
+  assert.equal(valueLabel(f({ value_state: "found", value: true, unit: "%" })), "Yes");
+  assert.equal(valueLabel(f({ value_state: "found", value: false, unit: "€ million; % of total revenue" })), "No");
 });
 
 test("valueLabel drops the unit from a category value", () => {
-  assert.equal(valueLabel(f({ value_state: "found", value: "cash_flow", unit: "USD million" })), "cash_flow");
-  assert.equal(valueLabel(f({ value_state: "found", value: "1,596", unit: "EUR million" })), "1,596 EUR million");
+  assert.equal(valueLabel(f({ value_state: "found", value: "cash_flow", unit: "USD million" })), "Cash flow");
+  assert.equal(valueLabel(f({ value_state: "found", value: "1,596", unit: "EUR million" })), "1,596 EUR m");
   assert.equal(valueLabel(f({ value_state: "zero", value: null, unit: "tCO2e" })), "0 tCO2e");
+});
+
+test("valueLabel separates thousands and keeps years and decimals", () => {
+  const found = (value: unknown, unit?: string) => valueLabel(f({ value_state: "found", value, unit }));
+  assert.equal(found(1596, "million €"), "1,596 EUR m");
+  assert.equal(found("-1234567.8912", "EUR"), "-1,234,567.8912 EUR");
+  assert.equal(found("0000320193"), "0000320193"); // an identifier keeps its leading zeros
+  assert.equal(found(2038), "2038");
+  assert.equal(found(2038, "tCO2e"), "2,038 tCO2e");
+  assert.equal(found(12000), "12,000");
 });
 
 test("valueLabel legacy field without value_state", () => {
@@ -29,11 +39,6 @@ test("valueLabel legacy field without value_state", () => {
   assert.equal(valueLabel(f({ value: 42 })), "42");
 });
 
-test("isReleased needs the flag and every field released", () => {
-  assert.equal(isReleased({ release_flag: true, fields: [{ status: "draft" }] }), false);
-  assert.equal(isReleased({ fields: [{ status: "released" }] }), false);
-  assert.equal(isReleased({ release_flag: true, fields: [{ status: "released" }, { status: "released" }] }), true);
-});
 
 test("withEditedValue resets state and drops stale canonical", () => {
   const base = f({ value_state: "not_found", unit: "t", canonical_value: 1, canonical_unit: "kg", fx_rate: 2 });
@@ -79,4 +84,37 @@ test("valueText spells out a structured value instead of [object Object]", () =>
   assert.equal(valueText(["a", 1]), "a, 1");
   assert.equal(valueText(12.5), "12.5");
   assert.equal(valueLabel(f({ value_state: "found", value: { verdict: "include" } })), "verdict: include");
+});
+
+test("fxSource names the central bank and the year", () => {
+  assert.equal(fxSource(f({ fx_rate: 1.08, fx_rate_ref: "fx_v1:EUR->USD:2023" })), "Federal Reserve annual average 2023");
+  assert.equal(fxSource(f({ fx_rate: 1.08, fx_rate_ref: "fx_v2:EUR->USD:2024" })), "ECB annual average 2024");
+  assert.equal(fxSource(f({ fx_rate: 1.05, period_end: "2022-12-31" })), "Federal Reserve annual average 2022");
+  assert.equal(fxSource(f({})), null);
+});
+
+test("amounts in one table share one form; the report's own wording stays readable beside it", () => {
+  const amount = (value: unknown, unit: string) => valueLabel(f({ value, unit, value_state: "found" }));
+  assert.equal(amount(8.5, "€ billion"), "8,500 EUR m");
+  assert.equal(amount(264.5, "in €m"), "264.5 EUR m");
+  assert.equal(amount(22, "Million €"), "22 EUR m");
+  assert.equal(amount(61.4, "Mt"), "61.4 Mt");
+  assert.equal(amount(8.5, "$ billion"), "8.5 $ billion"); // which dollar?
+  assert.equal(amount(8.5, "US$ billion"), "8,500 USD m");
+  assert.equal(amount(500, "EUR thousand"), "0.5 EUR m");
+  assert.equal(amount(0.4, "EUR thousand"), "0.4 EUR thousand");
+  assert.equal(valueLabel(f({ value: 0, unit: "€ billion", value_state: "zero" })), "0 EUR m");
+  assert.equal(writtenAmount(f({ value: 8.5, unit: "€ billion" })), "8.5 € billion");
+  assert.equal(writtenAmount(f({ value: 61.4, unit: "Mt" })), null);
+  assert.equal(codeText("eu_taxonomy"), "EU taxonomy");
+  assert.equal(codeText("Free text_1"), "Free text_1");
+});
+
+test("an amount whose unit names no currency shows the one the backend read from the report", () => {
+  const read = (unit: string, more: object) => f({ value_state: "found", value: 32494, unit, canonical_unit: "USD", scale_applied: 1e6, ...more });
+  assert.equal(valueLabel(read("In millions", {})), "32,494 USD m");
+  assert.equal(valueLabel(read("$ million", { canonical_unit: "CAD" })), "32,494 CAD m");
+  assert.equal(writtenAmount(read("In millions", {})), "32494 In millions");
+  assert.equal(valueLabel(read("In millions", { canonical_unit: null })), "32,494 In millions");  // the report left it open
+  assert.equal(valueLabel(read("$ million", { canonical_unit: "EUR", fx_rate: 0.9 })), "32,494 $ million");  // converted: not the printed amount
 });

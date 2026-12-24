@@ -6,13 +6,19 @@ from arp.argus.flows import FlowStore
 from arp.checks.modality import classify_modality
 from arp.config import get_settings
 from arp.db.fields import SchemaRegistry
+from arp.domains.argus.projects.datasets import all_datasets
+from arp.domains.argus.projects.model import Source as ProjectSource
+from arp.domains.argus.projects.model import ThemeRating
 from arp.domains.argus.projects.results import ProjectResults
 from arp.domains.argus.projects.results import results as _project_results
+from arp.domains.argus.projects.runs import refresh_or_run
 from arp.domains.argus.projects.store import ProjectError as ProjectError
 from arp.domains.argus.projects.store import get_project as _get_project
+from arp.domains.argus.projects.store import list_projects
+from arp.domains.argus.projects.themes import receive_theme as add_to_project
 from arp.extraction import pipeline as _extraction_pipeline
 from arp.extraction.extractor_agent import format_evidence
-from arp.extraction.field_graph import document_evidence, field_evidence
+from arp.extraction.field_graph import document_evidence, field_evidence, merge_evidence
 from arp.extraction.field_requests import request_fields
 from arp.ingestion.xbrl import XbrlFactSource
 from arp.job_runtime.review_queue import queue_for_review
@@ -55,7 +61,11 @@ __all__ = [
     "FlowStore",
     "PRESETS",
     "ProjectError",
+    "ProjectSource",
+    "ThemeRating",
     "XbrlFactSource",
+    "add_to_project",
+    "all_datasets",
     "build_walkthrough",
     "bulk_accept",
     "classify_modality",
@@ -64,10 +74,13 @@ __all__ = [
     "execute_extraction_run",
     "document_evidence",
     "field_evidence",
+    "merge_evidence",
     "request_fields",
     "format_evidence",
+    "list_projects",
     "project_results",
     "queue_for_review",
+    "refresh_or_run",
     "release_schema",
     "save_schema",
 ]

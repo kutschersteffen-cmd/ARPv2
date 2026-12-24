@@ -15,6 +15,7 @@ from openpyxl import Workbook
 from sqlalchemy import select
 
 from arp.api.deps import get_run_store
+from arp.api.routers import rfp
 from arp.db import models as m
 from arp.db.session import transaction
 from arp.job_runtime.job_manager import JobManager
@@ -22,6 +23,7 @@ from arp.rfp import store
 from arp.rfp.detect import DetectedQuestions
 from arp.rfp.draft import Cited, DraftOut, Entry, FactCheck
 from arp.rfp.match import SAME, SIMILAR, Matcher
+from arp.rfp.stewardship_bridge import LIVE_STEWARDSHIP_DOC_ID, LIVE_STEWARDSHIP_TITLE
 from tests import test_rfp_api as api
 from tests.test_rfp_api import Standin
 
@@ -463,6 +465,17 @@ def test_approve_unchanged_only_the_shown_ids(env):  # AC-27
     assert r["approved"] == 1 and [q["status"] for q in r["project"]["questions"]] == ["approved", "drafted"]
 
 
+def test_approve_unchanged_own_answers_only_for_the_dev_sign_in(env):
+    eid = add_entry()
+    pid = seed_project([copy_row(eid, question=f"Q {who}") | {"last_editor": who} for who in ("bob", "dev")])
+    with transaction() as s:
+        ids = [q.id for q in store.questions_of(s, pid)]
+    r = approve_all(env, "bob", pid, ids[:1], False).json()
+    assert (r["approved"], r["skipped"]) == (0, 1)
+    r = approve_all(env, "dev", pid, ids, False).json()
+    assert (r["approved"], r["skipped"]) == (2, 0)
+
+
 def test_approve_unchanged_skips_a_model_copy_and_a_retired_base(env):  # AC-28, AC-29
     eid, other = add_entry(), add_entry("Other?", "Other.")
     model = copy_row(eid, question="Different?") | {"sources": [{"entry_id": eid, "quote": E_A}]}
@@ -541,3 +554,16 @@ def test_the_editor_cannot_approve_their_own_edit(env):  # AC-37
     q = body["questions"][0]
     env.as_("bob").put(f"/api/rfp/projects/{body['id']}/questions/{q['id']}", json={"answer": "Edited."})
     assert approve(env, "bob", body["id"], q["id"]).status_code == 403
+
+
+def test_an_answer_with_live_figures_opens_and_is_no_library_entry(env):
+    pid = seed_project([{"question": "How did you vote?", "answer": "We voted on 42 items.", "status": "drafted",
+                         "flags": ["check figure"], "sources": [{"document_id": LIVE_STEWARDSHIP_DOC_ID, "quote": "42 ballot items", "page": None}]}])
+    (q,) = project(env, pid)["questions"]
+    assert [(s["kind"], s["document_id"], s["title"], s["quote"]) for s in q["sources"]] == [("document", None, LIVE_STEWARDSHIP_TITLE, "42 ballot items")]
+    before = rfp.before_approval(pid, q["id"])
+    assert approve(env, "bob", pid, q["id"], ["check figure"]).json()["questions"][0]["status"] == "approved"
+    assert entries() == []
+    assert rfp.take_back_approval(pid, q["id"], before, "bob") is True
+    assert project(env, pid)["questions"][0]["status"] == "drafted"
+    assert rfp.take_back_approval(pid, q["id"], before, "bob") is False

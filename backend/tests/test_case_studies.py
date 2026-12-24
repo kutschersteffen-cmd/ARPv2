@@ -136,7 +136,7 @@ def test_a_closed_issue_without_a_status_event_has_no_close_date_ac15():
     assert "Agm intervention" in [e["text"] for e in content_of(inputs_x(typed)).content["timeline"]]
 
 
-def test_influence_levels_come_from_the_reported_view_only_ac16_17():
+def test_the_influence_level_is_shown_when_there_is_one_ac16_17():
     assert "Influence level" not in content_of(inputs_x()).content["result"]
     assert "Influence level 4." in content_of(replace(inputs_x(), levels={"obj_1": "4"})).content["result"]
 
@@ -195,6 +195,11 @@ def test_a_figure_that_cannot_be_used_is_a_problem_and_shows_no_value_ac29_30_31
     version = content_of(replace(inputs_x(), facts=facts), doc_with(figure=_figure()))
     assert [c for c, _ in codes(version)] == ["figure"] and version.content["figure"] is None
     assert "80" not in json.dumps(version.content)
+
+
+def test_the_anonymous_text_has_one_article_before_the_company():
+    inp = inputs_x(issue_x(rationale="A letter to the Alpha Steel AG board. The Alpha Steel AG chair answered."))
+    assert content_of(inp, anonymous=True).content["reason"] == "A letter to the company board. The company chair answered."
 
 
 def test_the_anonymous_version_names_nobody_ac48_49_50_51_52():

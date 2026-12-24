@@ -33,11 +33,11 @@ const lookup = (t: Map<string, string>, k: string): string => {
   return v;
 };
 
-// expressive-ui-orb, the look recoloured to the Petrol palette (owner, 2026-11-29), then to graphite (owner, 2026-11-30): the token table.
+// expressive-ui-orb, the look recoloured to the Petrol palette (owner, 2026-11-29), then to graphite (owner, 2026-11-30), accents mid blue (owner, 2026-12-24): the token table.
 const BLACK: Record<string, string> = {
   "--bg": "var(--arp-ground)", "--panel": "var(--arp-card)", "--panel-2": "var(--arp-card)", "--panel-border": "var(--arp-cardedge)",
   "--panel-border-strong": "var(--arp-ghostedge)", "--field-border": "var(--arp-segline)", "--well": "var(--arp-band)",
-  "--text": "var(--arp-ink)", "--muted": "var(--arp-ink2)", "--accent": "var(--arp-teal)", "--accent-tint": "rgb(86 174 177 / 0.14)",
+  "--text": "var(--arp-ink)", "--muted": "var(--arp-ink2)", "--accent": "var(--arp-teal)", "--accent-tint": "rgb(92 155 245 / 0.14)",
   "--sidebar-bg": "var(--arp-rail)", "--on-accent": "var(--arp-ground)", "--await": "rgb(236 132 74 / 0.14)",
   "--await-edge": "var(--arp-amber)", "--hi": "var(--arp-amber)", "--hi-ink": "var(--arp-amber)", "--on-hi": "var(--arp-ground)",
   "--high": "var(--arp-green)", "--low": "var(--arp-red)",
@@ -95,7 +95,7 @@ test("ac6b_fill_contrast", () => both.forEach((t) =>
 test("ac6c_status_contrast", () => both.forEach((t) => pairs(t, [["--high", "--panel"], ["--low", "--panel"]], 3)));
 
 test("ac7_radii", () =>
-  assert.deepEqual(["--r-xs", "--r-sm", "--r-md", "--r-lg", "--r-pill"].map((k) => root.get(k)), ["2px", "4px", "4px", "6px", "4px"]));
+  assert.deepEqual(["--r-xs", "--r-sm", "--r-md", "--r-lg", "--r-pill"].map((k) => root.get(k)), ["2px", "8px", "8px", "12px", "999px"]));
 
 test("ac9_mid_vs_hi_delta", () => {
   const lab = (c: RGB) => {
@@ -151,7 +151,8 @@ test("ac13_amber_usage_unchanged", (t) => {
   // Final layouts (owner, 2026-11-30): warnings are amber; --warn is the one alias, the warning rules read --warn.
   // Rating Builder 2 Boards (spec rating-builder-2, slice 3): the spec draws what still waits for the analyst in the
   // awaiting colour: a draft pill, a metric with no threshold (card, its note and strip), an incomplete rule and its value box.
-  const allowed = /\.hub-step-wait, \.hub-step:has\(\.hub-step-banner\), \.hub-step-wait:hover, \.hub-step:has\(\.hub-step-banner\):hover \{ border-color: var\(--await-edge\); \}|\.rb-await \{|\.rb-pill\[data-state="draft"\] \{|\.rb-mcard\[data-waiting\] \{|\.rb-strip\[data-waiting\] \{|\.rb-rule\[data-incomplete\] \{|\.rb-rule-value\[data-waiting\] \{|--warn: var\(--hi\);|\.hub-ws-fig\[data-tone="wait"\] \{|\.hub-process\[data-state="wait"\] \{|\.hub-rail \[data-seg="wait"\] \{|@keyframes rail-breathe \{|\.hub-card-await \.hub-card-fig \{|\.ws-drawing \.ws-lit-wait \{|\.hub-hero-lead a \{|\.source-excerpt-page mark|\.hub-status-wait|\.hub-mark-wait|\.ws-accent-wait|\.hub-card-await \{|td\[data-status="needs-you"\]::before|tr\.argus-row-await \{|\.tg-edge\[data-proposed\] \{|\.tg-card\[data-proposed\] \{|\.tg-status\[data-status="proposed"\] \{|\.tg-dot\[data-proposed\] \{|\.tg-link-status\[data-status="proposed"\] \{|<rect x="26" y="2" width="10" height="10" fill="var\(--hi\)" \/>/;
+  // Strict design run (owner, 2026-12-23): the number of decisions a run waits for in Run history.
+  const allowed = /\.run-open \{|\.hub-step-wait, \.hub-step:has\(\.hub-step-banner\), \.hub-step-wait:hover, \.hub-step:has\(\.hub-step-banner\):hover \{ border-color: var\(--await-edge\); \}|\.rb-await \{|\.rb-pill\[data-state="draft"\] \{|\.rb-mcard\[data-waiting\] \{|\.rb-strip\[data-waiting\] \{|\.rb-rule\[data-incomplete\] \{|\.rb-rule-value\[data-waiting\] \{|--warn: var\(--hi\);|\.hub-ws-fig\[data-tone="wait"\] \{|\.hub-process\[data-state="wait"\] \{|\.hub-rail \[data-seg="wait"\] \{|@keyframes rail-breathe \{|\.hub-card-await \.hub-card-fig \{|\.ws-drawing \.ws-lit-wait \{|\.hub-hero-lead a \{|\.source-excerpt-page mark|\.hub-status-wait|\.hub-mark-wait|\.ws-accent-wait|\.hub-card-await \{|td\[data-status="needs-you"\]::before|tr\.argus-row-await \{|\.tg-edge\[data-proposed\] \{|\.tg-card\[data-proposed\] \{|\.tg-status\[data-status="proposed"\] \{|\.tg-dot\[data-proposed\] \{|\.tg-link-status\[data-status="proposed"\] \{|<rect x="26" y="2" width="10" height="10" fill="var\(--hi\)" \/>/;
   const cmd = (ref: string) => `git grep -h -E "var\\(--(hi|hi-ink|await|await-edge)\\)" ${ref} -- src`;
   const main = onMain(t, cmd("origin/main"));
   const head = onMain(t, cmd("HEAD"));
@@ -175,24 +176,12 @@ test("r2_ac1_run_token", () => {
   assert.equal(lookup(root, "--run"), "#8fb4f0");
 });
 test("r2_ac2_run_contrast", () => both.forEach((t) => pairs(t, [["--run", "--panel"]], 4.5)));
-test("r2_ac15b_square_controls_unchanged", (t) => {
-  const main = onMain(t, "git show origin/main:frontend/src/index.css");
-  if (main === null) return;
-  for (const sel of [".view-toggle button:last-child"]) {
-    const line = (src: string) => src.split("\n").find((l) => l.startsWith(`${sel} {`));
-    assert.equal(line(css), line(main), sel);
-  }
-});
-test("r2_ac16b_status_colours", () => {
-  const want: [string, string][] = [
-    [".hub-step-status-now", "--run"], [".hub-step-status-failed", "--low"], [".hub-step-status-done", "--muted"],
-    // .nav-dot-* went with the sidebar (2026-11-15-app-wide-top-bar spec).
-    [".hub-step-status-idle", "--muted"],
-  ];
-  for (const [sel, tok] of want) {
-    const r = rule(sel);
-    assert.ok(r.includes(`var(${tok})`), `${sel} uses ${tok}`);
-    assert.doesNotMatch(r, /var\(--(hi|hi-ink|await|await-edge)\)/, sel);
+// Replaces r2_ac15b: the toggle bar is round since the owner chose one shape per role (2026-12-24).
+test("one_shape_per_control", () => {
+  const shapes = readFileSync(new URL("../src/styles/shapes.css", import.meta.url), "utf8");
+  for (const [start, radius] of [[".seg {", "var(--r-pill)"], [".seg > :is(button, a, label) {", "var(--r-pill)"], [".chips > button {", "var(--r-pill)"], [".tabs > :is(button, a) {", "0"]]) {
+    const line = shapes.split("\n").find((l) => l.replaceAll(":root", "").trim().startsWith(start));
+    assert.ok(line?.includes(`border-radius: ${radius};`), start);
   }
 });
 

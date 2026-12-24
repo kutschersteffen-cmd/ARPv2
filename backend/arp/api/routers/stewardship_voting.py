@@ -12,16 +12,20 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 from arp.api.auth import Principal, current_user, require_role
 from arp.api.deps import get_edgar_source, settings_dep
+from arp.api.inbox.records import end_send_back
 from arp.config import Settings
 from arp.db.session import require_dsn, transaction
 from arp.domains.stewardiq import (
     overlay,
+    vote_analysis,
     vote_backtest,
+    vote_dossier,
+    vote_gaps,
     vote_lab,
     vote_report,
     vote_shadow,
@@ -32,12 +36,13 @@ from arp.domains.stewardiq import (
 from arp.domains.stewardiq.public import ApprovalRefused
 from arp.ingestion.edgar import EdgarDocumentSource
 from arp.job_runtime.jobs import enqueue, settings_patch
-from arp.stewardship import voting, voting_backtest, voting_rules, voting_rules_tests
+from arp.stewardship import voting, voting_analysis, voting_backtest, voting_gaps, voting_rules, voting_rules_tests
 from arp.stewardship.config_store import PolicyStore, validate_voting_guidelines
 from arp.storage.portfolio_store_factory import build_portfolio_store
 
 router = APIRouter(prefix="/api/stewardship/voting", tags=["stewardship"])
 POLICY = "voting_guidelines"
+MAX_DOSSIER_VERSIONS = 6
 
 
 class MeetingRow(BaseModel):
@@ -368,10 +373,16 @@ class RuleCheck(BaseModel):
     fires: bool | None
 
 
+class CatalogueParameter(BaseModel):
+    description: str
+    unit: str | None = None
+
+
 class CatalogueIssue(BaseModel):
     issue_id: str
     category: str
     title: str
+    parameters: dict[str, CatalogueParameter] = {}
 
 
 class Catalogue(BaseModel):
@@ -470,6 +481,149 @@ class BacktestChange(BaseModel):
     from_: str | None = Field(alias="from")
     to: str
     rule_ids: list[str]
+
+
+class DossierQuestion(BaseModel):
+    text: str
+    kind: str
+    director_name: str | None
+    company: str | None
+    meeting_date: datetime | None
+
+
+class DossierDecision(BaseModel):
+    direction: str
+    final_direction: str
+    status: str
+    reason: str
+
+
+class DossierOpen(TraceEntry):
+    documents: list[str]  # the documents a search for missing facts read
+
+
+class DossierFact(BaseModel):
+    fact_id: str
+    fact_key: str
+    director_name: str | None
+    value: float | bool | str | None
+    document_id: str | None
+    document: str | None
+    page: int | None
+    quote: str | None
+    grounded: bool
+
+
+class DossierPeer(BaseModel):
+    fact_key: str
+    value: float
+    median: float
+    peers: int
+    percentile: int
+
+
+class DossierPrior(BaseModel):
+    meeting_id: str
+    meeting_date: datetime | None
+    item_id: str
+    description: str | None
+    votes: list[FiledVote]
+    support_pct: float | None
+
+
+class DossierIssue(BaseModel):
+    engagement_id: str
+    theme: str | None
+    status: str | None
+    escalation_stage: str | None
+
+
+class DossierEngagement(BaseModel):
+    issues: list[DossierIssue]
+    missed_commitments: int
+
+
+class DossierVersion(BaseModel):
+    version: int
+    direction: str
+    reason: str
+    proposal: str | None
+    trace: list[TraceEntry]
+
+
+class DossierProvider(BaseModel):
+    provider: str
+    recommendation: str | None  # None: the provider has no recommendation for the item
+    file: str
+
+
+class Dossier(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    item_id: str
+    meeting_id: str
+    question: DossierQuestion
+    decision: DossierDecision | None
+    proposal: str | None
+    confidence: Literal["low", "medium", "high"] | None
+    against: list[TraceEntry]
+    for_: list[TraceEntry] = Field(alias="for")
+    open: list[DossierOpen]
+    facts: list[DossierFact]
+    prior_year: DossierPrior | None
+    peers: list[DossierPeer]
+    engagement: DossierEngagement
+    deadline: datetime | None
+    versions: list[DossierVersion]  # the versions asked for with `?versions=`, evaluated now
+    providers: list[DossierProvider]  # empty without a provider file
+    votes: list[FiledVote]  # the votes filed on this item
+
+
+class AnalysisAnswer(BaseModel):
+    question_id: str
+    question: str
+    status: Literal["answered", "not_found", "error"]
+    value: Literal["yes", "no", "not_found"]
+    text: str
+    document_id: str | None
+    document: str | None
+    quote: str | None
+
+
+class Analysis(BaseModel):
+    item_id: str
+    status: Literal["queued", "running", "done", "failed"] | None  # None: no analysis was started
+    started_by: str | None
+    queued_at: str | None
+    finished_at: str | None
+    error: str | None
+    model: str | None
+    answers: list[AnalysisAnswer]
+    questions: int  # 0: nobody wrote questions for this kind of item
+
+
+class GapResult(BaseModel):
+    fact_key: str
+    director: str | None
+    status: Literal["found", "not_found", "error"]
+    documents: list[str]
+
+
+class GapDocument(BaseModel):
+    form: str
+    document_id: str | None
+    title: str | None
+    filed_at: str | None
+
+
+class Gaps(BaseModel):
+    meeting_id: str
+    status: Literal["queued", "running", "done", "failed"] | None  # None: no search was started
+    started_by: str | None
+    queued_at: str | None
+    finished_at: str | None
+    error: str | None
+    results: list[GapResult]
+    documents: list[GapDocument]
 
 
 class Backtest(BaseModel):
@@ -614,19 +768,100 @@ async def post_lab(
         raise HTTPException(e.status, e.message) from None
 
 
+@router.get("/items/{item_id}/dossier", response_model=Dossier)
+def get_dossier(
+    item_id: str,
+    versions: list[int] = Query([], max_length=MAX_DOSSIER_VERSIONS, description="Guideline versions to evaluate the item under, besides the recommendation's own."),
+    settings: Settings = Depends(settings_dep),
+    _: Principal = Depends(current_user),
+) -> dict:
+    """What an analyst needs to decide an item: the decision, its reasons, what is open and the context, the item under other
+    guideline versions, the providers' recommendations and the votes filed on it."""
+    policies = PolicyStore(require_dsn(settings))
+    known = {v["version"] for v in policies.versions(POLICY)}
+    if unknown := [v for v in versions if v not in known]:
+        raise HTTPException(404, f"Unknown version {unknown[0]}")
+    return _run(settings, vote_dossier.build, item_id, lambda version: policies.content(POLICY, version), versions)
+
+
+@router.post("/items/{item_id}/analysis", status_code=202)
+def post_analysis(item_id: str, settings: Settings = Depends(settings_dep), principal: Principal = Depends(require_role("analyst"))) -> dict:
+    """Have the model answer the questions of the item's kind from the company's documents (job `vote_analysis`)."""
+    dsn = require_dsn(settings)
+    try:
+        voting_analysis.queue(dsn, item_id, vote_analysis.check_request(dsn, item_id), principal.user_id)
+    except vote_store.NotFound as e:
+        raise HTTPException(404, str(e)) from None
+    except vote_workflow.VoteRefused as e:
+        raise HTTPException(e.status, e.message) from None
+    except voting_analysis.AlreadyRunning:
+        raise HTTPException(409, "An analysis is already running") from None
+    try:
+        enqueue(dsn, "vote_analysis", {"item_id": item_id, "settings": settings_patch(settings)})
+    except Exception:  # no job: nothing would ever end the analysis
+        voting_analysis.fail(dsn, item_id, "The analysis could not be started")
+        raise
+    return {"item_id": item_id, "status": "queued"}
+
+
+@router.get("/items/{item_id}/analysis", response_model=Analysis)
+def get_analysis(item_id: str, settings: Settings = Depends(settings_dep), _: Principal = Depends(current_user)) -> dict:
+    """The last analysis of the item, with the model that wrote it and when, and the number of questions there are for such an item."""
+    _, asked = _run(settings, vote_analysis.questions_of, item_id)
+    doc = voting_analysis.get(require_dsn(settings), item_id) or {"answers": []}
+    return {"item_id": item_id, **{k: doc.get(k) for k in ("status", "started_by", "queued_at", "finished_at", "error", "model")}, "answers": doc["answers"], "questions": len(asked)}
+
+
+@router.post("/meetings/{meeting_id}/gaps", status_code=202)
+def post_gaps(meeting_id: str, settings: Settings = Depends(settings_dep), principal: Principal = Depends(require_role("analyst"))) -> dict:
+    """Start a search for the missing facts of the meeting in its other filings (job `vote_gap_fill`)."""
+    return start_gap_search(meeting_id, settings, principal)
+
+
+def start_gap_search(meeting_id: str, settings: Settings, principal: Principal, again: tuple[str, str | None] | None = None) -> dict:
+    """Queue the search; `again` is a (fact key, director) it reads even when no rule misses it."""
+    dsn = require_dsn(settings)
+    try:
+        vote_gaps.check_request(dsn, meeting_id)
+        voting_gaps.queue(dsn, meeting_id, principal.user_id)
+    except vote_store.NotFound as e:
+        raise HTTPException(404, str(e)) from None
+    except vote_workflow.VoteRefused as e:
+        raise HTTPException(e.status, e.message) from None
+    except voting_gaps.AlreadyRunning:
+        raise HTTPException(409, "A search is already running") from None
+    try:
+        enqueue(dsn, "vote_gap_fill", {"meeting_id": meeting_id, "actor": principal.user_id, "role": principal.role, "again": again, "settings": settings_patch(settings)})
+    except Exception:  # no job: nothing would ever end the search
+        voting_gaps.fail(dsn, meeting_id, "The search could not be started")
+        raise
+    return {"meeting_id": meeting_id, "status": "queued"}
+
+
+@router.get("/meetings/{meeting_id}/gaps", response_model=Gaps)
+def get_gaps(meeting_id: str, settings: Settings = Depends(settings_dep), _: Principal = Depends(current_user)) -> dict:
+    """The log of the searches for the meeting's missing facts."""
+    _run(settings, vote_store._meeting, meeting_id)
+    doc = voting_gaps.get(require_dsn(settings), meeting_id) or {"results": {}, "documents": []}
+    return {"meeting_id": meeting_id, **{k: doc.get(k) for k in ("status", "started_by", "queued_at", "finished_at", "error")},
+            "results": list(doc["results"].values()), "documents": doc["documents"]}  # fmt: skip
+
+
 @router.get("/documents/{document_id}", response_model=Document)
 def get_document(document_id: str, settings: Settings = Depends(settings_dep)) -> dict:
     return _run(settings, vote_store.get_document, document_id)
 
 
 def _act(settings: Settings, rec_id: str, action: str, principal: Principal, **args) -> dict:
-    return _run(settings, vote_store.act, rec_id, action, principal.user_id, principal.role, **args)
+    return _run(settings, vote_store.act, rec_id, action, principal.user_id, principal.role, principal.approves_own, **args)
 
 
 @router.post("/recommendations/{rec_id}/override", response_model=Recommendation)
 def post_override(rec_id: str, body: OverrideIn, settings: Settings = Depends(settings_dep),
                   principal: Principal = Depends(require_role("analyst"))) -> dict:  # fmt: skip
-    return _act(settings, rec_id, "override", principal, direction=body.direction, reason=body.reason)
+    out = _act(settings, rec_id, "override", principal, direction=body.direction, reason=body.reason)
+    end_send_back(settings.postgres_dsn, f"steward:vote_override:{rec_id}")
+    return out
 
 
 @router.post("/recommendations/{rec_id}/reject-override", response_model=Recommendation)
@@ -692,7 +927,7 @@ def post_disagreement(body: DisagreementIn, settings: Settings = Depends(setting
 @router.post("/disagreements/{item_id}/decide", response_model=DisagreementRow)
 def post_decide(item_id: str, body: DecideIn, settings: Settings = Depends(settings_dep),
                 principal: Principal = Depends(require_role("analyst"))) -> dict:  # fmt: skip
-    return _run(settings, vote_shadow.decide_class, item_id, body.source, body.class_, body.reason, principal.user_id, principal.role)
+    return _run(settings, vote_shadow.decide_class, item_id, body.source, body.class_, body.reason, principal.user_id, principal.role, principal.approves_own)
 
 
 @router.get("/npx-coverage", response_model=NpxCoverage)
@@ -757,6 +992,10 @@ def _backtest_out(doc: dict, with_changes: bool) -> dict:
 
 @router.post("/backtests", status_code=202)
 def post_backtest(body: BacktestIn, settings: Settings = Depends(settings_dep), principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return start_backtest(body, settings, principal)
+
+
+def start_backtest(body: BacktestIn, settings: Settings, principal: Principal) -> dict:
     dsn = require_dsn(settings)
     try:
         vote_backtest.check_request(dsn, body.model_dump())

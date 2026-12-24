@@ -62,7 +62,7 @@ def _merged_check_config(stored: CheckConfig, given: dict[str, Any], field_id: s
     return merged
 
 
-def _highest_registered_version(field_id: str, base: int) -> int:
+def highest_registered_version(field_id: str, base: int) -> int:
     """The highest version the registry holds for this field, an abandoned draft's included, so a new version never
     reuses a number that already names other content."""
     with transaction() as session:
@@ -91,9 +91,9 @@ def apply_rules(schema: DataPointSchema, fields: dict[str, Any]) -> DataPointSch
             update["auto_accept_min"] = change.auto_accept_min
         if change.rules is not None:
             update["rules"] = change.rules
-        new = f.model_copy(update=update)
+        new = f.with_rules_replaced(**update)
         if new.model_dump(mode="json") != f.model_dump(mode="json"):
-            new = new.model_copy(update={"version": _highest_registered_version(f.field_id, f.version) + 1, "status": FieldStatus.DRAFT, "effective_from": None})
+            new = new.model_copy(update={"version": highest_registered_version(f.field_id, f.version) + 1, "status": FieldStatus.DRAFT, "effective_from": None})
         out.append(new)
     try:
         return DataPointSchema.model_validate({**schema.model_dump(mode="json"), "fields": [f.model_dump(mode="json") for f in out]})

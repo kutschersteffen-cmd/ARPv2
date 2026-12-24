@@ -42,7 +42,6 @@ function setup(radar: RadarResponse | Error = R, radarId: string | null = null) 
   const load = vi.spyOn(api, "getEmergingThemesRadar").mockImplementation(() => (radar instanceof Error ? Promise.reject(radar) : Promise.resolve(radar)));
   const candidates = vi.spyOn(api, "getEmergingThemesCandidates").mockResolvedValue({ total: 1, candidates: [CANDIDATE] } as never);
   vi.spyOn(api, "listOutputs").mockResolvedValue({ outputs: [] } as never);
-  vi.spyOn(api, "listDossiers").mockResolvedValue({ items: [] } as never);
   const view = render(<QueryClientProvider client={createQueryClient()}><PanelHost><EmergingThemesDetector radarId={radarId} /></PanelHost></QueryClientProvider>);
   return { load, candidates, view };
 }
@@ -72,7 +71,7 @@ describe("Theme Radar page", () => {
     await screen.findByText("Sodium-ion batteries", { selector: "td" });
     const texts = (name: string) => within(screen.getByRole("group", { name })).getAllByRole("button").map((b) => b.textContent);
     expect(texts("Flag")).toEqual(["Accelerating 1", "Rising 1", "New this scan 1", "Steady 1", "Cooling 1"]);
-    expect(texts("Status")).toEqual(["To review 1", "Already a theme 1", "Rejected 1", "Disconfirmed 0", "Not a candidate 2"]);
+    expect(texts("Status")).toEqual(["To review 1", "Already a theme 1", "Rejected 1", "Not a candidate 2"]);
   });
 
   it("filters: OR within a group, AND across groups, and says when nothing is left", async () => {  // AC-33 to AC-36
@@ -140,14 +139,14 @@ describe("Theme Radar page", () => {
 
   it("says once when the radar or a candidate cannot be loaded", async () => {  // AC-42, AC-45
     setup(new Error("500: boom"));
-    expect((await screen.findByRole("alert")).textContent).toBe("The radar could not be loaded: boom");
+    expect((await screen.findByRole("alert")).textContent).toBe("The radar could not be loaded: boom.Try again");
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     cleanup();
     const { candidates } = setup();
     candidates.mockRejectedValue(new Error("500: boom"));
     await screen.findByText("Small modular reactors", { selector: "td" });
     fireEvent.click(document.querySelector("tr[data-radar-id=r2]")!);
-    expect((await screen.findByRole("alert")).textContent).toBe("Candidates could not be loaded: boom");
+    expect((await screen.findByRole("alert")).textContent).toBe("Candidates could not be loaded: boom.Try again");
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 

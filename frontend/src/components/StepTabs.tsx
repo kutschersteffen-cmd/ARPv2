@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from "react";
+import { PageIcon } from "./Icon";
 
 export interface StepTab { id: string; label: string; badge?: number | null; mark?: "done" | "waiting" | "attention" | null; disabled?: boolean }
 
@@ -22,7 +23,7 @@ export function StepTabs(p: { label: string; tabs: StepTab[]; active: string; on
   }
 
   return (
-    <div className="sub-nav step-tabs" role="tablist" aria-label={p.label} onKeyDown={onKeyDown}>
+    <div className="tabs step-tabs" role="tablist" aria-label={p.label} onKeyDown={onKeyDown}>
       {p.tabs.map((t) => {
         const on = t.id === p.active;
         return (
@@ -37,7 +38,7 @@ export function StepTabs(p: { label: string; tabs: StepTab[]; active: string; on
             disabled={t.disabled}
             onClick={() => p.onSelect(t.id)}
           >
-            {t.label}
+            <PageIcon page={t.label} />{t.label}
             {t.mark && (
               <span className="tab-mark" role="img" aria-label={MARKS[t.mark][1]}>
                 {MARKS[t.mark][0]}

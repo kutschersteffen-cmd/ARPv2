@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { downloadFile, fetchFile, openFile } from "../api/client";
 import { inlineSafe } from "../lib/files";
+import { apiMessage } from "../lib/apiError";
 
 /** A link to an authenticated file: fetched with the bearer token on click,
  * then saved (default) or opened in a new tab (`open`). */
@@ -21,7 +22,7 @@ export function FileLink({ url, name, open = false, className, children }: {
           e.preventDefault();
           e.stopPropagation();
           setError("");
-          (open ? openFile(url, name) : downloadFile(url, name)).catch((err: Error) => setError(err.message));
+          (open ? openFile(url, name) : downloadFile(url, name)).catch((err: Error) => setError(apiMessage(err)));
         }}
       >
         {children}
@@ -53,7 +54,7 @@ function useFileUrl(url: string | null): { src: string | null; safe: boolean; er
         href = URL.createObjectURL(blob);
         setState({ src: href + hash, safe: inlineSafe(blob.type), error: "" });
       })
-      .catch((err: Error) => live && setState({ src: null, safe: false, error: err.message }));
+      .catch((err: Error) => live && setState({ src: null, safe: false, error: apiMessage(err) }));
     return () => {
       live = false;
       if (href) URL.revokeObjectURL(href);
@@ -67,11 +68,16 @@ function useFileUrl(url: string | null): { src: string | null; safe: boolean; er
 export function FileFrame({ url, title, className }: { url: string; title: string; className: string }) {
   const { src, safe, error } = useFileUrl(url);
   if (error) return <p className="error-text">{error}</p>;
-  if (!src) return <p className="muted">Loading…</p>;
+  if (!src) return <p className="muted loading">Loading…</p>;
   return <iframe className={className} src={src} title={title} sandbox={safe ? undefined : ""} />;
 }
 
-export function FileImg({ url, alt, className, onLoad, lazy }: { url: string; alt: string; className?: string; onLoad?: () => void; lazy?: boolean }) {
-  const { src, safe } = useFileUrl(url);
+export function FileImg({ url, alt, className, onLoad, onError, lazy }: { url: string; alt: string; className?: string; onLoad?: () => void; onError?: () => void; lazy?: boolean }) {
+  const { src, safe, error } = useFileUrl(url);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  useEffect(() => {
+    if (error) onErrorRef.current?.();
+  }, [error]);
   return src && safe ? <img className={className} src={src} alt={alt} onLoad={onLoad} loading={lazy ? "lazy" : undefined} /> : <span className="muted">{alt}</span>;
 }

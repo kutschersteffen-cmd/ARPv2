@@ -11,7 +11,8 @@ import { usePoll } from "../lib/poll";
 import { STATUS_BADGE } from "../lib/rfp";
 import { useChartWidth } from "../lib/useChartWidth";
 import type { RefineDocument, RefineThread, RefineTurn, RefineTurnOut, ReportManifest, RfpProject } from "../types";
-import { StepTabs } from "./StepTabs";
+import { Icon } from "./Icon";
+import { apiMessage } from "../lib/apiError";
 
 const RUNNING_MS = 1000; // while a turn runs: the turn and the document
 const IDLE_MS = 3000; // otherwise: the document and the turn list, so other people's edits show
@@ -24,7 +25,7 @@ export function useRefineThreads(): { threads: RefineThread[]; error: string | n
   const [error, setError] = useState<string | null>(null);
   usePoll(() => api.listRefineThreads().then(
     (t) => { setThreads(t); setError(null); },
-    (e: Error) => setError(`Refine threads could not be loaded: ${e.message}.`),
+    (e: Error) => setError(`Refine threads could not be loaded: ${apiMessage(e)}.`),
   ), IDLE_MS);
   return { threads, error };
 }
@@ -82,7 +83,7 @@ export function useRefine(doc: RefineDocRef | null) {
       show();
       setLoadError(null);
     } catch (e) {
-      if (shown.current === asked && n === latest.current) setLoadError((e as Error).message);
+      if (shown.current === asked && n === latest.current) setLoadError(apiMessage(e));
     }
   }, [doc?.kind, doc?.docId, fetchDoc]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -121,23 +122,24 @@ export function useRefine(doc: RefineDocRef | null) {
       }
     } catch (e) {
       if (shown.current !== asked) return;
-      setLoadError((e as Error).message);
+      setLoadError(apiMessage(e));
       // The turn may be gone (an undo's lock row is deleted once the undo ends): the list says what runs now.
       void reload();
     }
   }, running ? RUNNING_MS : IDLE_MS, doc !== null);
 
-  /** Posts an instruction; true once the API took it (202). */
-  async function send(message: string): Promise<boolean> {
-    if (!doc || !turns) return false;
+  /** Posts an instruction; null once the API took it (202), else why not. */
+  async function send(message: string): Promise<string | null> {
+    if (!doc || !turns) return "The document is still loading.";
     const asked = key;
     setPosting(true);
     setError(null);
     const r = await api.refineWrite(`/api/refine/${doc.kind}/${encodeURIComponent(doc.docId)}/turns`, { message, history: refineHistory(turns) });
-    if (r.status === 202) await reload(); // shows the new turn as `Working…`
-    else if (shown.current === asked) setError(refineErrorText(r.status, r.body));
+    const refused = r.status === 202 ? null : refineErrorText(r.status, r.body);
+    if (refused === null) await reload(); // shows the new turn as `Working…`
+    else if (shown.current === asked) setError(refused);
     setPosting(false);
-    return r.status === 202;
+    return refused;
   }
 
   async function undo() {
@@ -167,7 +169,7 @@ export function useRefine(doc: RefineDocRef | null) {
         setManifest(m);
       }
     } catch (e) {
-      if (shown.current === asked) setExportError((e as Error).message);
+      if (shown.current === asked) setExportError(apiMessage(e));
     } finally {
       setExporting(false);
     }
@@ -188,7 +190,7 @@ export function RefinePicker() {
   const [docs, setDocs] = useState<RefineDocument[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.listRefineDocuments().then(setDocs, (e: Error) => setError(`The documents could not be loaded: ${e.message}.`));
+    api.listRefineDocuments().then(setDocs, (e: Error) => setError(`The documents could not be loaded: ${apiMessage(e)}.`));
   }, []);
   const groups: { kind: RefineKind; heading: string; empty: string }[] = [
     { kind: "rfp", heading: "RFP responses", empty: "No RFP projects yet. Import one on RFP Answers." },
@@ -197,9 +199,9 @@ export function RefinePicker() {
   return (
     <section className="refine-picker" aria-labelledby="refine-picker-h">
       <h2 id="refine-picker-h">Refine a document</h2>
-      <p className="muted">Pick an RFP response or a deck, then say what to change. The document shows in the stage as it changes.</p>
+      <p className="muted">Pick an RFP response or a deck, then say what to change. The document shows under Steps and sources as it changes.</p>
       {error && <p className="error-text" role="alert">{error}</p>}
-      {docs === null && !error && <p className="muted">Loading…</p>}
+      {docs === null && !error && <p className="muted loading">Loading…</p>}
       {docs && groups.map((g) => {
         const items = docs.filter((d) => d.kind === g.kind);
         return (
@@ -229,7 +231,7 @@ export function RefineStream({ refine, emptyLine }: { refine: Refine; emptyLine:
     <>
       <h2 className="refine-title">{title ?? "Refine"}</h2>
       {loadError && <p className="error-text" role="alert">{loadError}</p>}
-      {turns === null ? <p className="muted">Loading…</p> : turns.length === 0 ? (
+      {turns === null ? <p className="muted loading">Loading…</p> : turns.length === 0 ? (
         <p className="muted">{emptyLine}</p>
       ) : (
         <ol className="agent-calls" aria-label="Turns">
@@ -237,7 +239,7 @@ export function RefineStream({ refine, emptyLine }: { refine: Refine; emptyLine:
             <li key={t.turn_id} className="ask-turn">
               <p className="ask-question"><span className="refine-who">{t.user_id}</span> {t.message}</p>
               <div className="ask-card refine-reply">
-                {t.status === "running" ? <p className="muted" role="status">Working…</p>
+                {t.status === "running" ? <p className="muted loading" role="status">Working…</p>
                   : t.status === "failed" ? <p className="error-text">{t.error ?? "The change failed."}</p>
                   : <p>{t.reply}</p>}
                 {t.status === "undone" && <p><span className="chip refine-undone">undone</span></p>}
@@ -258,18 +260,15 @@ export function RefineStage({ refine, canEdit, idPrefix }: { refine: Refine; can
   const changed = turns ? refineChanged(turns) : [];
   return (
     <>
-      <div className="agent-side-head">
-        <StepTabs label="Stage" tabs={[{ id: "document", label: "Document" }]} active="document" onSelect={() => {}} />
-      </div>
       {doc && canEdit && (
         <div className="refine-undo">
-          <button type="button" className="secondary" disabled={undoing || running !== null || turns === null} onClick={() => void refine.undo()}>
+          <button type="button" className="secondary" disabled={undoing || running !== null || turns === null} aria-busy={undoing || running !== null} onClick={() => void refine.undo()}><Icon name="Undo" />
             Undo last turn
           </button>
           {undoError && <p className="error-text" role="alert">{undoError}</p>}
         </div>
       )}
-      <div id={`${idPrefix}-panel`} role="tabpanel" aria-label="Document">
+      <div id={`${idPrefix}-panel`}>
         {!doc ? (
           <p className="muted">Pick a document; it shows here as it changes.</p>
         ) : (
@@ -282,8 +281,8 @@ export function RefineStage({ refine, canEdit, idPrefix }: { refine: Refine; can
                   <div className="refine-export">
                     <p className="muted">Preview changed since last export</p>
                     {canEdit && (
-                      <button type="button" disabled={exporting || running !== null} onClick={() => void refine.exportDeck()}>
-                        {exporting ? "Exporting…" : "Export .pptx"}
+                      <button type="button" disabled={exporting || running !== null} aria-busy={exporting || running !== null} onClick={() => void refine.exportDeck()}><Icon name="Download" />
+                        Export .pptx
                       </button>
                     )}
                     {exportError && <p className="error-text" role="alert">{exportError}</p>}
@@ -300,7 +299,7 @@ export function RefineStage({ refine, canEdit, idPrefix }: { refine: Refine; can
 }
 
 function RfpView({ project, changed }: { project: RfpProject | null; changed: number[] }) {
-  if (!project) return <p className="muted">Loading…</p>;
+  if (!project) return <p className="muted loading">Loading…</p>;
   if (project.questions.length === 0) return <p className="muted">No questions found yet.</p>;
   return (
     <ol className="refine-items" aria-label="Questions">
@@ -343,7 +342,7 @@ export function DeckView({ html, changed, show }: { html: string | null; changed
       setSelected(Number(firstChanged.split(",")[0]));
     }
   }, [firstChanged]);
-  if (html === null) return <p className="muted">Loading…</p>;
+  if (html === null) return <p className="muted loading">Loading…</p>;
   if (count === 0) return <p className="muted">This deck has no slides.</p>;
   const slide = Math.min(selected, count);
   return (

@@ -1,7 +1,7 @@
 """LangChainAnthropicClient that sends each request through the Message Batches API.
 
 Concurrent `_send` calls queue up; the queue is flushed as one batch after
-`flush_after_s` with no new call, or as soon as it holds `max_batch` requests.
+`flush_after_s` with no new call, or as soon as it holds `max_batch` requests; one too big for a batch goes out as several.
 Each batch is polled until it ends and its results are matched back to callers
 by custom_id, never by position.
 
@@ -31,12 +31,26 @@ from arp.llm.langchain_client import LangChainAnthropicClient
 from arp.platform.llm.base import LLMUsage, T
 
 CUSTOM_ID_LEN = 64
+MAX_BATCH_BYTES = 240_000_000  # the API takes 256 MB per batch; page images fill that at about 79 requests
 
 
 def custom_id(params: dict) -> str:
     """Deterministic id for a request: identical params share one batch entry."""
     blob = json.dumps(params, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()[:CUSTOM_ID_LEN]
+
+
+def _by_size(requests: dict[str, dict]) -> list[dict[str, dict]]:
+    """The requests in as few batches as `MAX_BATCH_BYTES` allows, in order."""
+    batches: list[dict[str, dict]] = [{}]
+    size = 0
+    for cid, params in requests.items():
+        size += (own := len(json.dumps(params)))
+        if size > MAX_BATCH_BYTES and batches[-1]:
+            batches.append({})
+            size = own
+        batches[-1][cid] = params
+    return batches
 
 
 from arp.platform.llm.base import BatchRequestFailed  # noqa: E402, F401
@@ -147,7 +161,8 @@ class BatchingLLMClient(LangChainAnthropicClient):
             self._in_flight[cid] = futs
         # A call_later callback runs in the context captured when it was
         # scheduled, so the batch task inherits the last caller's run.
-        self._start(self._run_batch({cid: params for cid, (params, _) in live.items()}))
+        for chunk in _by_size({cid: params for cid, (params, _) in live.items()}):
+            self._start(self._run_batch(chunk))
 
     def _start(self, coro: Coroutine) -> None:
         task = asyncio.get_running_loop().create_task(coro)
@@ -188,6 +203,15 @@ class BatchingLLMClient(LangChainAnthropicClient):
         await self._watch(batch.id, set(chunk), row["submitted_at"], batch)
 
     async def _watch(self, batch_id: str, cids: set[str], submitted_at: str, batch: MessageBatch | None = None) -> None:
+        """Follow a batch to its end; when the run was stopped and the process ends before the next poll (the CLI), cancel it."""
+        try:
+            await self._follow(batch_id, cids, submitted_at, batch)
+        except asyncio.CancelledError:
+            if cancel_requested():
+                await self._client.messages.batches.cancel(batch_id)
+            raise
+
+    async def _follow(self, batch_id: str, cids: set[str], submitted_at: str, batch: MessageBatch | None) -> None:
         """Poll a batch until it ends, then settle the waiters on `cids` from its results."""
         batches = self._client.messages.batches
         self._watching.add(batch_id)

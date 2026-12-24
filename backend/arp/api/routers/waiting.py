@@ -10,7 +10,7 @@ from arp.db.session import require_dsn, transaction
 from arp.domains.stewardiq.vote_store import ballots_waiting
 from arp.review.waiting import WaitingCounts, waiting_counts
 from arp.stewardship.config_store import StreamStore
-from arp.stewardship.drafting import DraftStore
+from arp.stewardship.drafting import DraftStore, waits_for_approval
 
 router = APIRouter(prefix="/api", tags=["review"])
 
@@ -23,12 +23,12 @@ def get_waiting(
     settings: Settings = Depends(settings_dep),
 ) -> WaitingCounts:
     try:
-        pending_drafts = sum(1 for d in DraftStore(require_dsn(settings)).list() if d.get("status") == "draft")
+        pending_drafts = sum(1 for d in DraftStore(require_dsn(settings)).list() if waits_for_approval(d))
     except Exception as exc:
         raise HTTPException(503, "Stewardship decisions could not be counted") from exc
     try:
         with transaction(require_dsn(settings)) as session:
-            ballots = ballots_waiting(session)
+            ballots, _ = ballots_waiting(session)
     except Exception as exc:
         raise HTTPException(503, "Vote recommendations could not be counted") from exc
     return waiting_counts(run_store, principal, pending_drafts, ballots)

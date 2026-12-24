@@ -3,13 +3,15 @@ import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { OUTPUT_FORMATS, suggestionsFor, turnWorkspaceName, type OutputFormatId } from "../lib/askContext";
-import { sendsComposer } from "../lib/agent";
+import { agentHref, sendsComposer } from "../lib/agent";
 import { dayMonth } from "../lib/runs";
 import { queryKeys } from "../lib/queryClient";
 import type { AskChatState, ThinkingLevel } from "../lib/useAskChat";
 import type { TurnThread } from "../types";
 import { AgentMark } from "./AgentMark";
 import { ReadSection, TurnCard } from "./TurnCard";
+import { Icon } from "./Icon";
+import { LoadError } from "./LoadError";
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
@@ -27,10 +29,10 @@ export function AskTab({ chat }: { chat: AskChatState }) {
           <button type="button" aria-pressed={view === "chats"} onClick={() => setView("chats")}>
             Chats{threads.data ? <>{" "}<span>{threads.data.length}</span></> : null}
           </button>
-          <a className="ask-full" href="#/agent" title="Open Agent ARP full screen">Full</a>
+          <a className="ask-full" href={chat.threadId ? agentHref({ kind: "chat", id: chat.threadId }) : "#/agent"} title="Open this chat in Agent ARP">Full</a>
         </div>
       </div>
-      {view === "chat" ? <ThisChat chat={chat} /> : <Chats chat={chat} threads={threads.data} failed={threads.isError} />}
+      {view === "chat" ? <ThisChat chat={chat} /> : <Chats chat={chat} threads={threads.data} error={threads.error} />}
     </div>
   );
 }
@@ -94,16 +96,17 @@ function ThisChat({ chat }: { chat: AskChatState }) {
             <p className="ask-question">{asking ?? error!.question}</p>
             {asking !== null ? (
               <>
-                <p className="ask-working" role="status">{streamStatus || "Working…"}</p>
+                <p className="ask-working loading" role="status">{streamStatus || "Working…"}</p>
                 {streamReads.map((r, i) => <ReadSection key={`${r.capability}-${i}`} read={r} />)}
                 {streamText && <div className="ask-stream-preview">{streamText}</div>}
               </>
             ) : (
-              <p className="error-text" role="alert">{error!.text}</p>
+              <p className={error!.stopped ? "muted" : "error-text"} role={error!.stopped ? "status" : "alert"}>{error!.text}</p>
             )}
           </div>
         )}
       </div>
+      {chat.missed && <p className="error-text" role="alert">{chat.missed}</p>}
       <form
         className="ask-composer"
         onSubmit={(e) => {
@@ -159,19 +162,19 @@ function ThisChat({ chat }: { chat: AskChatState }) {
         />
         <div className="ask-composer-foot">
           <span>{canAsk ? "Enter sends, Shift Enter for a new line" : "Your role can read answers but not ask questions."}</span>
-          <button type="submit" disabled={!canAsk || asking !== null || !draft.trim()}>Ask</button>
+          {asking !== null ? <button type="button" onClick={() => void chat.stop()}><Icon name="Stop" />Stop</button> : <button type="submit" disabled={!canAsk || !draft.trim()}><Icon name="Send" />Ask</button>}
         </div>
       </form>
     </>
   );
 }
 
-function Chats({ chat, threads, failed }: { chat: AskChatState; threads: TurnThread[] | undefined; failed: boolean }) {
+function Chats({ chat, threads, error }: { chat: AskChatState; threads: TurnThread[] | undefined; error: unknown }) {
   return (
     <div className="ask-chats">
-      <button type="button" className="ask-new" onClick={chat.newChat}>New chat about this page</button>
+      <button type="button" className="ask-new" onClick={chat.newChat}><Icon name="Add" />New chat about this page</button>
       {chat.loadError && <p className="error-text" role="alert">{chat.loadError}</p>}
-      {failed && <p className="error-text" role="alert">Chats could not be loaded.</p>}
+      {Boolean(error) && <LoadError what="Chats" error={error} />}
       {threads?.length === 0 && <p className="muted">No chats yet.</p>}
       <ul>
         {(threads ?? []).map((t) => (

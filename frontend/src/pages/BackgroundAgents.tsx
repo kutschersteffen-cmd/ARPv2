@@ -12,6 +12,10 @@ import type {
   TaxonomyResearcherScheduleConfig,
   TaxonomyResearchFinding,
 } from "../types";
+import { StatusPill } from "../components/StatusPill";
+import { Icon } from "../components/Icon";
+import { LoadError } from "../components/LoadError";
+import { apiMessage } from "../lib/apiError";
 
 const SUB_TABS = [
   { id: "taxonomyResearcher", label: "Taxonomy Researcher" },
@@ -40,12 +44,10 @@ export function BackgroundAgents() {
   return (
     <div className="page scr-page scr-flat">
       <ScreenHead
-        workspace={["Home", "#/home"]}
-        crumbs={[["Runs", "#/argus/runs"], ["Background Agents"]]}
         title="Background Agents"
         lead="Two standing agents that run continuously. Both only propose: a Taxonomy Researcher proposal and a Calibration Agent drift flag each wait for a person to decide."
       />
-      <div className="sub-nav" role="tablist" aria-label="Background agents">
+      <div className="seg" role="tablist" aria-label="Background agents">
         {SUB_TABS.map((t) => (
           <button key={t.id} className={t.id === sub ? "nav-tab active" : "nav-tab"} role="tab" aria-selected={t.id === sub} onClick={() => setSub(t.id)}>
             {t.label}
@@ -64,15 +66,18 @@ function TaxonomyResearcherPanel() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [scopeAll, setScopeAll] = useState(true);
   const [pastRuns, setPastRuns] = useState<RunManifest[]>([]);
+  const [runsRead, setRunsRead] = useState(false); // an empty list means "no runs" only after it was read
   const [runId, setRunId] = useState<string | null>(null);
   const [results, setResults] = useState<TaxonomyResearchFinding[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unread, setUnread] = useState<Error | null>(null); // why the schedule and the runs could not be read
   const [saved, setSaved] = useState(false);
   const [intervalError, setIntervalError] = useState<string | null>(null);
 
+  const load = () => refresh().then(() => setUnread(null), setUnread);
   useEffect(() => {
-    refresh();
+    void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useRefreshWhileRunning(pastRuns, () => void loadPastRuns());
@@ -90,6 +95,7 @@ function TaxonomyResearcherPanel() {
   async function loadPastRuns() {
     const r = (await api.listRuns("taxonomy_research")) as { runs: RunManifest[] };
     setPastRuns(r.runs);
+    setRunsRead(true);
   }
 
   async function saveSchedule() {
@@ -107,7 +113,7 @@ function TaxonomyResearcherPanel() {
       setSchedule(stored);
       setSaved(true);
     } catch (err) {
-      setError((err as Error).message);
+      setError(apiMessage(err));
     } finally {
       setBusy(false);
     }
@@ -122,7 +128,7 @@ function TaxonomyResearcherPanel() {
       setRunId(res.run_id);
       await loadPastRuns();
     } catch (err) {
-      setError((err as Error).message);
+      setError(apiMessage(err));
     } finally {
       setBusy(false);
     }
@@ -134,6 +140,7 @@ function TaxonomyResearcherPanel() {
     setResults(res.results);
     const r = (await api.listRuns("taxonomy_research")) as { runs: RunManifest[] };
     setPastRuns(r.runs);
+    setRunsRead(true);
   }
 
   function toggleId(id: string) {
@@ -144,8 +151,9 @@ function TaxonomyResearcherPanel() {
     <div>
       <p className="help-text">
         Re-derives each ratified taxonomy from current authority sources and proposes a new draft when new
-        activities appear. It never ratifies: review its proposals in Taxonomies before a run uses them.
+        activities appear. It never ratifies: review its proposals in <a href="#/rdLab">Themes &amp; Radar</a> before a run uses them.
       </p>
+      {unread && <LoadError what="The schedule and the past runs" error={unread} onRetry={load} />}
       {error && <p className="error-text" role="alert">{error}</p>}
 
       {schedule && (
@@ -196,7 +204,7 @@ function TaxonomyResearcherPanel() {
               )}
             </div>
           )}
-          <button className="secondary" onClick={saveSchedule} disabled={busy}>
+          <button className="secondary" onClick={saveSchedule} disabled={busy} aria-busy={busy}><Icon name="Save" />
             Save schedule
           </button>
           {saved && <span className="status-text" role="status"> Saved.</span>}
@@ -207,7 +215,7 @@ function TaxonomyResearcherPanel() {
       <section className="card">
         <div className="section-heading">
           <h2>Runs</h2>
-          <button onClick={runNow} disabled={busy}>
+          <button onClick={runNow} disabled={busy} aria-busy={busy}><Icon name="Start" />
             Scan now
           </button>
         </div>
@@ -215,7 +223,7 @@ function TaxonomyResearcherPanel() {
           <>
             <RunProgress runId={runId} runType="taxonomy_research" />
             <div className="toolbar">
-              <button onClick={refreshResults}>Refresh results</button>
+              <button onClick={refreshResults}><Icon name="Refresh" />Refresh results</button>
             </div>
           </>
         )}
@@ -246,7 +254,7 @@ function TaxonomyResearcherPanel() {
           </div>
         )}
         <h3>Past runs</h3>
-        {pastRuns.length === 0 && <p className="muted">No taxonomy research runs yet.</p>}
+        {runsRead && !unread && pastRuns.length === 0 && <p className="muted">No taxonomy research runs yet.</p>}
         {pastRuns.length > 0 && (
           <div className="table-wrap">
             <table className="data-table">
@@ -263,7 +271,7 @@ function TaxonomyResearcherPanel() {
                 {pastRuns.map((r) => (
                   <tr key={r.run_id}>
                     <td>{r.run_id}</td>
-                    <td><span className={`status-pill status-${r.status}`}>{r.status}</span></td>
+                    <td><StatusPill status={r.status} /></td>
                     <td>{r.completed_count}/{r.company_count}</td>
                     <td>{r.review_count}</td>
                     <td className="mono">{when(r.created_at)}</td>
@@ -281,15 +289,18 @@ function TaxonomyResearcherPanel() {
 function CalibrationPanel() {
   const [schedule, setSchedule] = useState<CalibrationScheduleConfig | null>(null);
   const [pastRuns, setPastRuns] = useState<RunManifest[]>([]);
+  const [runsRead, setRunsRead] = useState(false); // an empty list means "no runs" only after it was read
   const [runId, setRunId] = useState<string | null>(null);
   const [results, setResults] = useState<DriftFlag[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unread, setUnread] = useState<Error | null>(null); // why the schedule and the runs could not be read
   const [saved, setSaved] = useState(false);
   const [intervalError, setIntervalError] = useState<string | null>(null);
 
+  const load = () => refresh().then(() => setUnread(null), setUnread);
   useEffect(() => {
-    refresh();
+    void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useRefreshWhileRunning(pastRuns, () => void loadPastRuns());
@@ -303,6 +314,7 @@ function CalibrationPanel() {
   async function loadPastRuns() {
     const r = (await api.listRuns("calibration")) as { runs: RunManifest[] };
     setPastRuns(r.runs);
+    setRunsRead(true);
   }
 
   async function saveSchedule() {
@@ -317,7 +329,7 @@ function CalibrationPanel() {
       setSchedule(stored);
       setSaved(true);
     } catch (err) {
-      setError((err as Error).message);
+      setError(apiMessage(err));
     } finally {
       setBusy(false);
     }
@@ -332,7 +344,7 @@ function CalibrationPanel() {
       setRunId(res.run_id);
       await loadPastRuns();
     } catch (err) {
-      setError((err as Error).message);
+      setError(apiMessage(err));
     } finally {
       setBusy(false);
     }
@@ -344,6 +356,7 @@ function CalibrationPanel() {
     setResults(res.results);
     const r = (await api.listRuns("calibration")) as { runs: RunManifest[] };
     setPastRuns(r.runs);
+    setRunsRead(true);
   }
 
   return (
@@ -352,6 +365,7 @@ function CalibrationPanel() {
         Flags a thematic-universe verdict as possibly stale when a document for that company is dated after the
         verdict was made (its publication date, or a fetch time its source reports). A flag doesn't mean the verdict is wrong, and the agent never re-classifies or edits a match.
       </p>
+      {unread && <LoadError what="The schedule and the past runs" error={unread} onRetry={load} />}
       {error && <p className="error-text" role="alert">{error}</p>}
 
       {schedule && (
@@ -379,7 +393,7 @@ function CalibrationPanel() {
             />
             {intervalError && <span className="error-text">{intervalError}</span>}
           </label>
-          <button className="secondary" onClick={saveSchedule} disabled={busy}>
+          <button className="secondary" onClick={saveSchedule} disabled={busy} aria-busy={busy}><Icon name="Save" />
             Save schedule
           </button>
           {saved && <span className="status-text" role="status"> Saved.</span>}
@@ -390,7 +404,7 @@ function CalibrationPanel() {
       <section className="card">
         <div className="section-heading">
           <h2>Runs</h2>
-          <button onClick={runNow} disabled={busy}>
+          <button onClick={runNow} disabled={busy} aria-busy={busy}>
             Check now
           </button>
         </div>
@@ -398,7 +412,7 @@ function CalibrationPanel() {
           <>
             <RunProgress runId={runId} runType="calibration" />
             <div className="toolbar">
-              <button onClick={refreshResults}>Refresh results</button>
+              <button onClick={refreshResults}><Icon name="Refresh" />Refresh results</button>
             </div>
           </>
         )}
@@ -435,7 +449,7 @@ function CalibrationPanel() {
           </div>
         )}
         <h3>Past runs</h3>
-        {pastRuns.length === 0 && <p className="muted">No calibration runs yet.</p>}
+        {runsRead && !unread && pastRuns.length === 0 && <p className="muted">No calibration runs yet.</p>}
         {pastRuns.length > 0 && (
           <div className="table-wrap">
             <table className="data-table">
@@ -452,7 +466,7 @@ function CalibrationPanel() {
                 {pastRuns.map((r) => (
                   <tr key={r.run_id}>
                     <td>{r.run_id}</td>
-                    <td><span className={`status-pill status-${r.status}`}>{r.status}</span></td>
+                    <td><StatusPill status={r.status} /></td>
                     <td>{r.completed_count}/{r.company_count}</td>
                     <td>{r.review_count}</td>
                     <td className="mono">{when(r.created_at)}</td>

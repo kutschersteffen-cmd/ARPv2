@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ArgusGlasbox, classifyCompanies } from "../src/pages/ArgusGlasbox";
 import { api } from "../src/api/client";
 import type { CompanyProgress, StageStatus } from "../src/lib/runTrace";
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.restoreAllMocks();
 });
@@ -50,6 +51,7 @@ describe("ArgusGlasbox", () => {
     wrap(<ArgusGlasbox runId="run-1" />);
 
     const flow = await screen.findByTestId("glasbox-flow");
+    expect(screen.getByRole("link", { name: "Continue to review" }).getAttribute("href")).toBe("#/argus/review/run-1");
     const extractNode = flow.querySelector('[data-stage="extract"]')!;
     await waitFor(() => expect(extractNode.getAttribute("data-state")).toBe("active"));
     expect(within(extractNode as HTMLElement).getByText("RWE AG")).toBeTruthy();
@@ -100,5 +102,58 @@ describe("ArgusGlasbox", () => {
     expect(within(matrix).getByText("Ørsted")).toBeTruthy();
     fireEvent.click(within(matrix).getByRole("button", { name: /^Running/ }));
     expect(within(matrix).getByText("RWE AG")).toBeTruthy();
+  });
+
+  it("says how many companies a stopped run has not read", async () => {
+    vi.spyOn(api, "listRuns").mockResolvedValue({ runs: [{ run_id: "run-1", run_type: "extraction", status: "cancelled", created_at: "2026-12-16T10:00:00Z", updated_at: "2026-12-16T10:05:00Z" }] } as never);
+    vi.spyOn(api, "getRunProgress").mockResolvedValue({ companies: [SAMPLE_COMPANIES[0], SAMPLE_COMPANIES[3]] } as never);
+    wrap(<ArgusGlasbox runId="run-1" />);
+    expect(await screen.findByText("· 1 not read")).toBeTruthy();
+    expect(screen.getByText("· 1 done")).toBeTruthy();
+  });
+
+  it("stops a running run, and says so until the run has ended", async () => {
+    const run = { run_id: "run-1", run_type: "extraction", status: "running", created_at: "2026-12-16T10:00:00Z", updated_at: "2026-12-16T10:05:00Z" };
+    const list = vi.spyOn(api, "listRuns").mockResolvedValue({ runs: [run] } as never);
+    vi.spyOn(api, "getRunProgress").mockResolvedValue({ companies: SAMPLE_COMPANIES } as never);
+    const cancel = vi.spyOn(api, "cancelRun").mockRejectedValueOnce(new Error("no connection")).mockResolvedValue({} as never);
+    wrap(<ArgusGlasbox runId="run-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop run" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be stopped: no connection");
+    list.mockResolvedValue({ runs: [{ ...run, cancel_requested: true }] } as never);
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledTimes(2));
+    const stop = screen.getByRole("button", { name: "Stop run" }) as HTMLButtonElement;
+    await waitFor(() => expect(stop.getAttribute("aria-busy")).toBe("true"));
+    expect(stop.disabled).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not read a running run again by itself after its first read failed; Try again does", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(api, "listRuns").mockResolvedValue({ runs: [{ run_id: "run-1", run_type: "extraction", status: "running", created_at: "2026-12-16T10:00:00Z", updated_at: "2026-12-16T10:05:00Z" }] } as never);
+    const read = vi.spyOn(api, "getRunProgress").mockRejectedValueOnce(new Error("500: The store is down")).mockResolvedValue({ companies: SAMPLE_COMPANIES } as never);
+    wrap(<ArgusGlasbox runId="run-1" />);
+    const again = await screen.findByRole("button", { name: "Try again" });
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(read).toHaveBeenCalledOnce();
+    fireEvent.click(again);
+    expect(await screen.findByText("· 1 done")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(read.mock.calls.length).toBeGreaterThan(2); // it reads on its interval again
+  });
+
+  it("keeps Restart run working until the worker has taken the run, then offers Stop run", async () => {
+    const run = { run_id: "run-1", run_type: "extraction", status: "cancelled", created_at: "2026-12-16T10:00:00Z", updated_at: "2026-12-16T10:05:00Z" };
+    const list = vi.spyOn(api, "listRuns").mockResolvedValue({ runs: [run] } as never);
+    vi.spyOn(api, "getRunProgress").mockResolvedValue({ companies: [] } as never);
+    vi.spyOn(api, "resumeRun").mockResolvedValue({} as never);
+    wrap(<ArgusGlasbox runId="run-1" />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Restart run" }))[0]);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByRole("button", { name: "Restart run", busy: true }).length).toBeGreaterThan(0);
+    list.mockResolvedValue({ runs: [{ ...run, status: "running", updated_at: "2026-12-16T10:06:00Z" }] } as never);
+    expect(await screen.findByRole("button", { name: "Stop run" }, { timeout: 3000 })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart run" })).toBeNull();
   });
 });

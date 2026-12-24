@@ -149,7 +149,7 @@ details in the panel.
     | `--arp-cardEdge` | `#D3D7DC` |
     | `--arp-card` | `#F8F9FA` |
 
-    Marine does not change.
+    Marine does not change. (Both palettes changed on 2026-12-24; today's values are in `DESIGN.md`.)
 11. **The command palette** (Ctrl K) lists actions first, then pages. Actions: `Start extraction` → `#/argus/new`;
     `New theme` → `#/rdLab/new` (until slice 6: `#/taxonomy`); `Match companies` → `#/rdLab/match` (until slice 6:
     `#/theme`); `New note` → `#/agent`. Every old screen name in the "Old names" table finds the page that now does its job.
@@ -283,7 +283,7 @@ first. Until the slice in the last column is on `main`, the entry goes to the "U
   - "Filter" opens a menu with two radio groups: Sector (the 21 NACE sections, label shown, letter sent as `nace`) and
     Country (`countries` of the last answer, sent as `country`). A chosen value is a chip "<Group>: <label> ×" in the head;
     `×` removes it.
-  - Table: Company, Ticker, Sector, Country, Revenue, Capex %, R&D % (the fields of `CompanyListRow`).
+  - Table: Company, Sector, Country, Ticker, Revenue, Capex %, R&D % (the fields of `CompanyListRow`). Ticker, Revenue, Capex % and R&D % are left out when no company of the list has a value.
 - **Company page** (`#/companies/<ref>/<tab>`; `#/companies/<ref>` opens `overview`; proto `#company-rwe-*`).
   - Head: name (the page `h1`, the only place the name appears in `main#main`), ticker, sector, country.
   - Key figures (`.key-figures`, decision: key figures open the page): `Revenue`, `Capex`, `Capex %`, `R&D %` from the
@@ -297,7 +297,7 @@ first. Until the slice in the last column is on `main`, the entry goes to the "U
   | Overview (`overview`) | `Values`: compact table of the ledger's default tab, one sparkline per row where the ledger has more than one `fy`; `Ratings`: latest ratified version per rating, link to `#/argus/ratings/<id>`; `Notes`: agent notes about the company; `Connections`: portfolio groups and portfolios that hold it, open engagements |
   | Data and documents (`data`) | `Ledger`: the ledger with today's `CompanyLedger` tabs as filter chips (each chip loads `?tab=<tab>`); `Documents`: plain line items (title, year, pages, parsed or not), an action only where needed (`Parse`, `Replace`) |
   | Transition (`transition`) | `Indicators`: the indicators of `GET /api/transition-projects/<project>/companies/<ref>/detail`, for the newest project of `GET /api/transition-projects` whose detail call answers 200, grouped under one `h3` per pillar; columns Indicator, Value, Walk/talk, Score, Source (a value the answer lacks shows "—"); a row click opens its source page in `Source`. `Sector barriers`: one row per entry of `criteria` of `GET /api/transition-projects/<project>/barriers/matrix` whose `sector` equals the sector the project's company detail names for the company (none: "No sector barriers for this sector."); columns Criterion, Pillar (`category`), one column per entry of `regions` with that cell's rating from `cells`, Status. No project: "No transition assessment yet." |
-  | Stewardship (`stewardship`) | `Issuer360Dossier` for the company (data from `GET /api/stewardship/issuers/<uuid>/warroom` as today) without its name `h2`; its section titles become `h2`s, in the dossier's order on `main`; plus a link `Open in ProxyBeacon` |
+  | Stewardship (`stewardship`) | `Issuer360Dossier` for the company (data from `GET /api/stewardship/issuers/<uuid>/warroom` as today) without its name `h2`; its section titles become `h2`s, in the dossier's order on `main`; plus a link `Open in Proxy Desk` |
 
 ### Slice 4: Portfolios and the portfolio page
 
@@ -420,7 +420,9 @@ All Theme Lab pages use today's endpoints of the pages whose job they take over 
   - `Upcoming engagements`: engagements with a next action due in the next 30 days;
   - `Statistics`: a segment `Region` / `Sector` / `Topic` and a table with engagements, votes against and financed
     emissions covered per group (Data gaps);
-  - `Voting`: votes for / against / abstain this year;
+  - `Voting`: items voted, with management and against management this year, from
+    `GET /api/stewardship/voting/votes/stats` like Voting Analytics (changed 2026-12-23: the meeting rows count only votes
+    decided in the app, so imported votes were missing);
   - `Pipeline`: engagements per stage as a horizontal `DotStepper` with counts.
 - The list pane `h2` "StewardIQ" has three groups (`h3`) with these links:
   - Engage: Issuer 360 `#/issuer360`, Engagements `#/engagements`, Universes `#/engagements/universes`, Drafting

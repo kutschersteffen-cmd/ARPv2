@@ -118,7 +118,7 @@ class _StoreAway:
 def note_evidence(sent: Sequence[DocumentChunk], unsent: Sequence[DocumentChunk]) -> None:
     """The chunks the field's prompts carry, and the ones ranked for it but left out (the gate's, the near misses)."""
     if (scope := _scope.get()) is not None:
-        scope.sent = [c.chunk_id for c in sent]
+        scope.sent = [i for c in sent for i in c.index_ids]
         scope.unsent = [c.chunk_id for c in unsent if c.chunk_id not in scope.sent]
 
 
@@ -132,10 +132,13 @@ async def field_scope(
     if run is None:
         yield
         return
-    token = _scope.set(_Scope(field_ids, [c.chunk_id for c in sent]))
+    token = _scope.set(_Scope(field_ids, [i for c in sent for i in c.index_ids]))
     started, error = now(), None
     try:
         yield
+    except asyncio.CancelledError:
+        seen = None  # stopped half way: the field ran no stage to its end, so it reports none
+        raise
     except Exception as exc:
         error = exc
         raise
@@ -183,12 +186,16 @@ async def company_stage(stage: str) -> AsyncIterator[None]:
     status, error = "done", None
     try:
         yield
+    except asyncio.CancelledError:
+        status = None  # stopped half way: not done, not failed
+        raise
     except Exception as exc:
         status, error = "failed", str(exc)[:_MAX_ERROR_CHARS]
         raise
     finally:
-        await _write(run.recorder.record_stage, StageRecord(
-            run.run_id, run.attempt_no, company, stage, status, started, now(), error=error))
+        if status is not None:
+            await _write(run.recorder.record_stage, StageRecord(
+                run.run_id, run.attempt_no, company, stage, status, started, now(), error=error))
 
 
 async def company_stage_done(stage: str, started: datetime) -> None:

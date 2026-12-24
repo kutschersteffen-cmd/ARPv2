@@ -30,7 +30,7 @@
 
 /* Results list, final layout: one 44 px line per value, one primary action, the rest behind "Review →" and "⋯". */
 .argus-filter { position: relative; margin-left: 0; width: 16rem; max-width: 100%; }
-.argus-filter input { width: 100%; height: 32px; padding: 0 2.25rem 0 var(--s-3); border: 1px solid var(--panel-border-strong); border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: var(--text-sm); }
+.argus-filter input { width: 100%; height: 32px; padding: 0 2.25rem 0 var(--s-3); border: 1px solid var(--field-border); border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: var(--text-sm); }
 .argus-filter kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); padding: 0 5px; border: 1px solid var(--panel-border-strong); border-radius: 3px; font: var(--text-xs) var(--font-mono); color: var(--muted); pointer-events: none; }
 .argus-filter input:not(:placeholder-shown) + kbd { display: none; }
 .argus-row-await[data-cursor] { background: var(--accent-tint); }
@@ -61,13 +61,13 @@
 .argus-detail-sep { color: var(--panel-border-strong); }
 .review-controls-compact { margin: 0; padding: 0; background: transparent; }
 .review-controls-compact .decision-bar { display: flex; flex-wrap: nowrap; gap: var(--s-2); }
-.review-controls-compact .decision-bar button { height: 34px; margin: 0; white-space: nowrap; }
+.review-controls-compact .decision-bar button { height: 32px; margin: 0; white-space: nowrap; }
 .review-quiet[hidden] { display: none; }
 /* a decision opened in the dock: its reason, value field and hint get their own row under the bar instead of squeezing the question */
 .review-controls-compact .inline-fields, .review-controls-compact > p { flex-basis: 100%; }
 @media (max-width: 900px) { .argus-detail-bar { flex-wrap: wrap; } .argus-detail-crumb { flex-basis: 100%; order: 3; } }
 .source-pagebar { display: flex; align-items: center; gap: var(--s-2); }
-.source-pagebar > button { width: 30px; height: 30px; min-height: 0; margin: 0; padding: 0; }
+.source-pagebar > button { width: 30px; height: 30px; min-height: 0; margin: 0; padding: 0; font-size: 15px; }
 .source-pagebar-page { padding: 0 var(--s-2); border: 1px solid var(--panel-border-strong); border-radius: var(--r-sm); font: var(--text-sm) var(--font-mono); line-height: 28px; }
 .source-pagebar-open { margin-left: auto; }
 /* zoom (Argus Detail only): the panel keeps its size, the zoomed excerpt and page scroll inside it */

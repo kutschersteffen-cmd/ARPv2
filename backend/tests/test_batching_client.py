@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from arp.db.runs import RunStore
 from arp.job_runtime.job_manager import JobManager
 from arp.job_runtime.step_tally import tally_run
+from arp.llm import batching_client
 from arp.llm.batching_client import CUSTOM_ID_LEN, BatchingLLMClient, BatchRequestFailed, custom_id
 from tests.fake_batches import FakeBatches
 from tests.postgres_helpers import pg_dsn
@@ -66,6 +67,15 @@ async def test_max_batch_splits(tmp_path):
     prompts = [f"p{i}" for i in range(7)]
     results = await asyncio.gather(*(_call(client, p) for p in prompts))
     assert [len(r) for r in fake.creates] == [3, 3, 1]
+    assert [out.echo for out, _ in results] == prompts
+
+
+async def test_a_flush_too_big_for_one_batch_goes_out_as_several(tmp_path, monkeypatch):
+    monkeypatch.setattr(batching_client, "MAX_BATCH_BYTES", 25_000)
+    client, fake = _client(tmp_path)
+    prompts = [str(i) * 10_000 for i in range(5)] + ["6" * 40_000]  # the last one is too big on its own
+    results = await asyncio.gather(*(_call(client, p) for p in prompts))
+    assert [len(r) for r in fake.creates] == [2, 2, 1, 1]
     assert [out.echo for out, _ in results] == prompts
 
 
@@ -276,7 +286,8 @@ async def test_caller_cancelled_before_flush_is_not_submitted(tmp_path):
 async def test_all_callers_cancelled_submits_nothing(tmp_path):
     client, fake = _client(tmp_path)
     gone = asyncio.create_task(_call(client, "gone"))
-    await _wait_for(lambda: client._pending)
+    while not client._pending:  # no timed polling: on a stalled machine the flush timer would empty the queue in between
+        await asyncio.sleep(0)
     gone.cancel()
     await asyncio.sleep(0.05)
     assert fake.creates == []
@@ -387,3 +398,17 @@ async def test_cancelled_batch_run_ends_cancelled_not_partial(tmp_path, pg):
     assert fake.cancels == ["msgbatch_1"]
     assert m.failed_count == 0
     assert m.status == JobStatus.CANCELLED
+
+
+async def test_a_stop_that_ends_the_process_before_the_next_poll_cancels_the_batch(tmp_path, pg):
+    store, jm, run_id = _run(tmp_path)
+    client, fake = _client(tmp_path)
+    fake.hold, client._poll_every_s = True, 60
+    with tally_run(store, run_id):
+        call = asyncio.create_task(_call(client, "a"))
+        await _wait_for(lambda: fake.creates and client._watching)
+        jm.request_cancel(run_id)
+        (watch,) = client._tasks
+        watch.cancel()  # what `asyncio.run` does to a task left over when the command ends
+        await asyncio.gather(watch, call, return_exceptions=True)
+    assert fake.cancels == ["msgbatch_1"]

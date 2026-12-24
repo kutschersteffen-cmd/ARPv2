@@ -32,11 +32,24 @@ from arp.db.runs import RunStore
 from arp.db.session import require_dsn, transaction
 from arp.discovery.site_finder import SearchUnreachable, build_web_search_client
 from arp.domains.argus.projects import calibration
+from arp.domains.data_hub import public as data_hub
+from arp.domains.data_hub.public import library_intake
+from arp.domains.rd_lab import theme_graph
+from arp.domains.rd_lab.theme_builder import proposals as theme_proposals
+from arp.domains.rd_lab.theme_builder.store import BuilderStore
+from arp.domains.stewardiq import vote_analysis as vote_analysis_job
 from arp.domains.stewardiq import vote_backtest as vote_backtest_job
+from arp.domains.stewardiq import vote_compare
+from arp.domains.stewardiq import vote_filings as vote_filings_job
+from arp.domains.stewardiq import vote_gaps as vote_gaps_job
+from arp.domains.stewardiq.tracker.control import run_check
+from arp.domains.stewardiq.tracker.store import TrackerStore
 from arp.emerging_themes.pipeline import execute_emerging_themes_run
 from arp.emerging_themes.scheduler import default_sources
 from arp.extraction.schema_drafts import fail_if_running, run_draft
 from arp.extraction.schema_drafts import sweep as drafts_sweep
+from arp.ingestion.edgar import EdgarDocumentSource
+from arp.ingestion.xbrl import XbrlFactSource
 from arp.job_runtime.job_manager import JobManager
 from arp.job_runtime.jobs import restore_settings, traceback_tail
 from arp.llm.factory import build_llm_client, build_verifier_llm_client
@@ -63,7 +76,7 @@ from arp.runtime.schedulers import get_signal_store, get_topic_store, get_web_se
 from arp.schemas.common import CompanyRef, now_iso
 from arp.schemas.reporting import PresentationOrigin, ReportStatus
 from arp.schemas.thematic import ThemeDefinition
-from arp.stewardship import voting_backtest
+from arp.stewardship import voting_analysis, voting_backtest, voting_gaps
 from arp.storage.reporting_store import ReportingStore
 from arp.storage.taxonomy_store import TaxonomyStore
 from arp.themes.research import (
@@ -253,7 +266,7 @@ async def _write_note(run_id, dossier_id, taxonomy, settings, llm, store):
 async def _rfp(params: dict, settings: Settings, run_store: RunStore) -> None:
     """Kind `rfp_detect` (a new project: find the questions, then draft) and `rfp_draft` (`redetect`: find them first)."""
     run_id, project_id = params["_run_id"], params["project_id"]
-    live = bool(params.get("include_live_stewardship", False))
+    holdings = bool(params.get("holdings", False))  # the person who started the run may see holdings
     llm, verifier = build_llm_client(settings), build_verifier_llm_client(settings)
     if params.get("redetect", True):
         with transaction() as s:  # the original is fetched here, after the project row lock is released
@@ -266,11 +279,11 @@ async def _rfp(params: dict, settings: Settings, run_store: RunStore) -> None:
             raise
         await rfp_store.detect_and_fill(
             project_id, data, PurePath(filename).suffix.lower(), llm, verifier, settings,
-            include_live_stewardship=live, only_new=bool(params.get("only_new")), notes=rfp_store.RunNotes(run_store, run_id),
+            holdings=holdings, only_new=bool(params.get("only_new")), notes=rfp_store.RunNotes(run_store, run_id),
         )
     else:
         try:
-            await rfp_store.autofill(project_id, llm, verifier, settings, include_live_stewardship=live,
+            await rfp_store.autofill(project_id, llm, verifier, settings, holdings=holdings,
                                      notes=rfp_store.RunNotes(run_store, run_id))
             rfp_store.set_run_status(project_id, "done")
         except Exception:
@@ -283,6 +296,7 @@ async def _refine_turn(params: dict, settings: Settings, run_store: RunStore) ->
     await run_turn(
         params["turn_id"], params["kind"], params["doc_id"], params["message"], params["history"],
         build_llm_client(settings), _reporting_store(settings), today=rfp_store.today(), verifier=build_verifier_llm_client(settings),
+        holdings=bool(params.get("holdings", False)),
     )
     JobManager(run_store).finish_run(params["_run_id"])
 
@@ -422,6 +436,14 @@ async def _draft_plan_turn(question: str, llm: LLMClient, store: PlanStore, skil
     return {"status": "draft", "plan_id": plan_id}
 
 
+def _drop_stopped(outcome: dict, dsn: str, user_id: str) -> None:
+    """What a turn made after its asker stopped it must not wait for a review."""
+    if outcome.get("exploration_id"):
+        ExplorationStore(dsn).discard(outcome["exploration_id"], user_id)
+    if outcome.get("plan_id"):
+        PlanStore(dsn).set_status(outcome["plan_id"], "cancelled")
+
+
 async def agent_turn(params: dict) -> None:
     """Kind `agent_turn`: runs a `code` or `plan` turn and writes its outcome into the stored turn.
     A handler that raises ends its own turn: `on_fail` runs only on a timeout or a give-up."""
@@ -440,7 +462,9 @@ async def agent_turn(params: dict) -> None:
                 outcome = await _draft_plan_turn(params["question"], build_llm_client(settings), PlanStore(dsn), skill)
         except NotConfigured as exc:
             outcome = agent_turns.failed(str(exc))
-        agent_turns.TurnStore(dsn).finish(params["turn_id"], outcome)
+        kept = agent_turns.TurnStore(dsn).finish(params["turn_id"], outcome)
+        if not kept:
+            _drop_stopped(outcome, dsn, principal.user_id)
     except Exception as exc:
         agent_turns.TurnStore(require_dsn(get_settings())).finish(params["turn_id"], agent_turns.failed(f"the turn failed: {exc}"))
         raise
@@ -454,8 +478,26 @@ def sweep_agent_turns(dsn: str) -> int:
     return agent_turns.sweep(dsn)
 
 
+async def data_state_release(params: dict) -> None:
+    await asyncio.to_thread(data_hub.apply_release, require_dsn(get_settings()), params["state_id"], datetime.now(UTC).date())
+
+
+def data_state_release_gave_up(params: dict, error: str) -> None:
+    del error  # a timeout or a lost worker; the approver reads what it means for the data
+    data_hub.fail_release(require_dsn(get_settings()), params["state_id"], data_hub.RELEASE_STOPPED)
+
+
 async def desk_upload(params: dict) -> None:
     await uploads.read_upload(params["upload_id"])
+
+
+async def library_read(params: dict) -> None:
+    settings = restore_settings(params.get("settings") or {})
+    await asyncio.to_thread(library_intake.read, params["doc_id"], settings, content_store_for(settings))
+
+
+def library_read_gave_up(params: dict, _error: str) -> None:
+    library_intake.fail(require_dsn(restore_settings(params.get("settings") or {})), params["doc_id"], library_intake.READ_STOPPED)
 
 
 async def desk_turn(params: dict) -> None:
@@ -479,6 +521,22 @@ async def schema_draft(params: dict) -> None:
 def schema_draft_gave_up(params: dict, error: str) -> None:
     settings = restore_settings(params.get("settings") or {})
     fail_if_running(settings, run_store_for(settings), params["draft_id"])
+
+
+async def theme_graph_proposals(params: dict) -> None:
+    settings = restore_settings(params.get("settings") or {})
+    dsn = require_dsn(settings)
+    taxonomy = theme_graph.load_taxonomy(TaxonomyStore(dsn), params["taxonomy_id"], params["version"])
+    await theme_proposals.run_proposals(BuilderStore(dsn), taxonomy, build_llm_client(settings), settings)
+
+
+def theme_graph_proposals_gave_up(params: dict, error: str) -> None:
+    dsn = require_dsn(restore_settings(params.get("settings") or {}))
+    theme_proposals.finish(BuilderStore(dsn), params["taxonomy_id"], params["version"], theme_proposals.INTERRUPTED)
+
+
+def sweep_theme_graph_proposals(dsn: str) -> int:
+    return theme_proposals.sweep(dsn)
 
 
 async def profile_test(params: dict) -> None:
@@ -508,6 +566,73 @@ def vote_backtest_gave_up(params: dict, error: str) -> None:
     voting_backtest.fail(require_dsn(restore_settings(params.get("settings") or {})), params["backtest_id"], error)
 
 
+async def vote_comparison(params: dict) -> None:
+    """Kind `vote_comparison`: evaluate the stored request, with two attempts like `vote_backtest`."""
+    dsn = require_dsn(restore_settings(params.get("settings") or {}))
+    try:
+        await asyncio.to_thread(vote_compare.run_job, dsn, params["comparison_id"])
+    except Exception as exc:
+        vote_compare.fail(dsn, params["comparison_id"], f"{type(exc).__name__}: {exc}")
+        raise
+
+
+def vote_comparison_gave_up(params: dict, error: str) -> None:
+    vote_compare.fail(require_dsn(restore_settings(params.get("settings") or {})), params["comparison_id"], error)
+
+
+async def vote_analysis(params: dict) -> None:
+    """Kind `vote_analysis`: answer the questions of one ballot item; one attempt, a failure ends the document."""
+    settings = restore_settings(params.get("settings") or {})
+    dsn = require_dsn(settings)
+    try:
+        await vote_analysis_job.run_job(dsn, settings, build_llm_client(settings), params["item_id"])
+    except Exception as exc:
+        voting_analysis.fail(dsn, params["item_id"], f"{type(exc).__name__}: {exc}")
+        raise
+
+
+def vote_analysis_gave_up(params: dict, error: str) -> None:
+    voting_analysis.fail(require_dsn(restore_settings(params.get("settings") or {})), params["item_id"], error)
+
+
+async def vote_gap_fill(params: dict) -> None:
+    """Kind `vote_gap_fill`: search the meeting's other filings for its missing facts; one attempt, a failure ends the log."""
+    settings = restore_settings(params.get("settings") or {})
+    dsn = require_dsn(settings)
+    source = EdgarDocumentSource(settings.edgar_user_agent, settings.cache_dir)
+    again = tuple(params["again"]) if params.get("again") else None
+    try:
+        await vote_gaps_job.run_job(dsn, settings, source, params["meeting_id"], params["actor"], params["role"], again)
+    except Exception as exc:
+        voting_gaps.fail(dsn, params["meeting_id"], f"{type(exc).__name__}: {exc}")
+        raise
+
+
+async def vote_filings(params: dict) -> None:
+    """Kind `vote_filings`: load the filings of a meeting, read its figures and facts, evaluate it; a failure ends the log."""
+    settings = restore_settings(params.get("settings") or {})
+    dsn = require_dsn(settings)
+    source = EdgarDocumentSource(settings.edgar_user_agent, settings.cache_dir)
+    try:
+        await vote_filings_job.run_job(dsn, settings, source, XbrlFactSource(source, settings.cache_dir), params["meeting_id"], params["actor"], params["role"])
+    except Exception as exc:
+        vote_filings_job.fail(dsn, params["meeting_id"], f"{type(exc).__name__}: {exc}")
+        raise
+
+
+def vote_filings_gave_up(params: dict, error: str) -> None:
+    if error == "interrupted":
+        error = "The load was interrupted. Load it again."
+    vote_filings_job.fail(require_dsn(restore_settings(params.get("settings") or {})), params["meeting_id"], error)
+
+
+def vote_gap_fill_gave_up(params: dict, error: str) -> None:
+    """The engine gave the job up (a lost worker, a timeout): the log says so and what to do."""
+    if error == "interrupted":
+        error = "The search was interrupted. Start it again."
+    voting_gaps.fail(require_dsn(restore_settings(params.get("settings") or {})), params["meeting_id"], error)
+
+
 async def project_calibration(params: dict) -> None:
     settings = restore_settings(params.get("settings") or {})
     await asyncio.to_thread(calibration.run_job, params["project_id"], params["calibration_id"], settings, run_store_for(settings))
@@ -520,6 +645,11 @@ def project_calibration_gave_up(params: dict, error: str) -> None:
 
 def sweep_project_calibrations(dsn: str) -> int:
     return calibration.sweep(dsn)
+
+
+async def tracker_check(params: dict) -> None:
+    settings = get_settings()
+    await asyncio.to_thread(run_check, settings, TrackerStore(require_dsn(settings)))
 
 
 def sweep_run_reviews(dsn: str) -> int:

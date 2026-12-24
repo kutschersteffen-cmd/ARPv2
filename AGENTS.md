@@ -12,7 +12,9 @@ you hand-edit only `backend/.env`, never commit, and stop and report when a step
 
 - Product overview and quick start: `README.md`. Install: `docs/INSTALLATION.md`.
 - Visual design (Marine dark, Schneeweiß light, tokens, components, the amber "needs a person" rule):
-  `DESIGN.md`. The logo only: `docs/BRAND.md`. Where a spec or an agreed canvas fixes a screen's look, that wins.
+  `DESIGN.md`. The logo only: `docs/BRAND.md`. A screen's content and layout come from its newest spec or agreed
+  canvas; for colours, type sizes, corners, buttons and cards `DESIGN.md` wins over specs and canvases from before
+  2026-12-24.
 - Feature designs and plans: `docs/superpowers/specs/` and `docs/superpowers/plans/`, each spec ending in an
   `## Acceptance` table (`docs/superpowers/ACCEPTANCE_TEMPLATE.md`).
 - Architecture decisions: `docs/adr/`. Target agent architecture: `docs/AGENTIC_ARCHITECTURE.md`.
@@ -28,7 +30,7 @@ you hand-edit only `backend/.env`, never commit, and stop and report when a step
 - A PR that implements a spec says `Spec: <slug>` in its body. The Holdout acceptance job then runs hidden tests
   from the private `holdout` repo and prints only `AC-n pass|fail`. Never attach `holdout` to a session that
   implements; the tests are written by a separate test-writer session.
-- A PR that adds or changes a file in `backend/migrations/versions/` must contain the current `origin/main`.
+- A PR that adds or changes a file in `backend/migrations/versions/` must contain every migration that `origin/main` has.
   Other PRs need not be up to date.
 - **Before you merge, arm auto-merge or decide who may merge, read `docs/agents/merging.md`** (merge queue, who
   merges which PR, holdout and spec PRs).

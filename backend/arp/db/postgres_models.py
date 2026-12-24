@@ -449,6 +449,7 @@ class StwActivityModel(Base):
     workflow_status: Mapped[str] = mapped_column(Text, server_default=sql_text("'draft'"))
     approved_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    self_approved: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # by its author, in the dev sign-in only
     document_id: Mapped[str | None] = mapped_column(Text, ForeignKey("documents.doc_id", name="fk_stw_activities_document_id"), nullable=True)
     citation_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=sql_text("'{}'::text[]"))
     provenance: Mapped[dict] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
@@ -561,7 +562,7 @@ class StwPolicyActivationModel(Base):
 
 
 class ProjectModel(Base):
-    """One Argus project (spec argus-projects, slice 1): configuration on top of the standard Argus process. The four rows
+    """One Argus project (spec argus-projects, slice 1): configuration on top of the standard Argus process. The first four
     are inserted by the migration; `rev` rises whenever `settings`, `schema_ref` or `review` change."""
 
     __tablename__ = "projects"
@@ -577,6 +578,7 @@ class ProjectModel(Base):
         JSONB, server_default=sql_text("""'{"sample_pct": 0, "always_review_fields": []}'::jsonb""")
     )
     addons: Mapped[list] = mapped_column(JSONB, server_default=sql_text("'[]'::jsonb"))
+    setup: Mapped[dict] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
     rev: Mapped[int] = mapped_column(Integer, server_default=sql_text("1"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_by: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -812,6 +814,7 @@ class StwEvidenceAssessmentModel(Base):
     validator_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     validation_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     validator_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    self_approved: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # by its author, in the dev sign-in only
     extension_metadata: Mapped[dict] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -1637,7 +1640,7 @@ class ThemeNodeCodeModel(Base):
         CheckConstraint("match IN ('exact', 'broader', 'narrower', 'related')", name="ck_theme_node_codes_match"),
         CheckConstraint(_GRAPH_STATUSES, name="ck_theme_node_codes_status"),
         CheckConstraint("source IN ('seed', 'user')", name="ck_theme_node_codes_source"),
-        CheckConstraint("status <> 'approved' OR (reviewed_by IS NOT NULL AND reviewed_by <> proposed_by)",
+        CheckConstraint("self_approved OR status <> 'approved' OR (reviewed_by IS NOT NULL AND reviewed_by <> proposed_by)",
                         name="ck_theme_node_codes_four_eyes"),
     )
 
@@ -1655,6 +1658,7 @@ class ThemeNodeCodeModel(Base):
     reviewed_by: Mapped[str | None] = mapped_column(String, nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    self_approved: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # by its author, in the dev sign-in only
 
 
 class DriverModel(Base):
@@ -1708,7 +1712,7 @@ class DriverLinkModel(Base):
                         name="ck_driver_links_mechanism"),
         CheckConstraint("band IN ('weak', 'medium', 'strong')", name="ck_driver_links_band"),
         CheckConstraint(_GRAPH_STATUSES, name="ck_driver_links_status"),
-        CheckConstraint("status <> 'approved' OR (reviewed_by IS NOT NULL AND reviewed_by <> proposed_by)",
+        CheckConstraint("self_approved OR status <> 'approved' OR (reviewed_by IS NOT NULL AND reviewed_by <> proposed_by)",
                         name="ck_driver_links_four_eyes"),
     )
 
@@ -1731,6 +1735,7 @@ class DriverLinkModel(Base):
     reviewed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    self_approved: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # by its author, in the dev sign-in only
 
 
 class PortfolioEventModel(Base):

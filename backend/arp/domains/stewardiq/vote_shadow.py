@@ -11,6 +11,9 @@ from datetime import UTC, date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+import arp.domains.stewardiq.vote_season as vote_season
+import arp.domains.stewardiq.vote_twins as vote_twins
+import arp.domains.stewardiq.vote_workflow as wf
 from arp.db.postgres_models import (
     StwCompanyModel,
     VoteDecisionModel,
@@ -24,8 +27,7 @@ from arp.db.postgres_models import (
     VoteRecommendationModel,
     VoteShadowDisagreementModel,
 )
-from arp.domains.stewardiq import vote_season
-from arp.domains.stewardiq import vote_workflow as wf
+from arp.domains.stewardiq.vds_load import SOURCE as HOUSE_SOURCE
 from arp.domains.stewardiq.vote_store import (
     NotFound,
     _lock,
@@ -39,7 +41,7 @@ from arp.domains.stewardiq.vote_store import (
 from arp.stewardship import voting_rules
 from arp.stewardship.npx_load import QUARANTINE_REASONS
 
-NPX = "npx"
+NPX = "npx"  # the filed votes of the index fund
 
 
 # --- Freeze ------------------------------------------------------------------------------------------------------
@@ -77,8 +79,26 @@ def freeze(s: Session, meeting_id: str, actor: str) -> dict:
     items = s.scalar(select(func.count()).where(VoteItemModel.meeting_id == meeting_id)) or 0
     recs = [_row(r) for r in s.scalars(select(VoteRecommendationModel).where(VoteRecommendationModel.meeting_id == meeting_id))]
     row = vote_season.new_freeze(versions, recs, items, actor, datetime.now(UTC))
+    row["snapshot"] = _with_facts(s, row["snapshot"])  # the checksum covers them
+    row["sha256"] = vote_season.snapshot_sha256(row["snapshot"])
     s.add(VoteMeetingFreezeModel(meeting_id=meeting_id, **row))
     return {"meeting_id": meeting_id, **{k: row[k] for k in ("frozen_at", "frozen_by", "policy_version", "sha256", "version")}, "items": len(recs)}
+
+
+def _with_facts(s: Session, snapshot: list[dict]) -> list[dict]:
+    """Each recommendation of the snapshot with `facts`: the facts its trace names, each with the checksum of the document it was read from,
+    so the freeze shows what the recommendation rested on."""
+    ids = {i for r in snapshot for entry in r["trace"] for i in entry.get("fact_ids") or []}
+    rows = {f.fact_id: f for f in s.scalars(select(VoteGovernanceFactModel).where(VoteGovernanceFactModel.fact_id.in_(ids)))} if ids else {}
+    documents = {i for f in rows.values() if (i := f.document_id)}
+    sha = dict(s.execute(select(VoteDocumentModel.document_id, VoteDocumentModel.sha256).where(VoteDocumentModel.document_id.in_(documents))).all()) if documents else {}
+    out = []
+    for r in snapshot:
+        named = dict.fromkeys(i for entry in r["trace"] for i in entry.get("fact_ids") or [] if i in rows)
+        facts = [{"key": f.fact_key, "value": next((v for v in (f.value_num, f.value_bool, f.value_text) if v is not None), None), "quote": f.quote, "page": f.page,
+                  "source": f.source, "document_sha256": sha.get(f.document_id)} for f in (rows[i] for i in named)]  # fmt: skip
+        out.append({**r, "facts": facts})
+    return out
 
 
 def reopen(s: Session, meeting_id: str, reason: str, actor: str) -> dict:
@@ -134,17 +154,18 @@ def readiness(s: Session, now: datetime | None = None) -> dict:
 
 
 def _filed_votes(s: Session, meeting_ids: list[str], source: str) -> dict[str, list[str]]:
-    """The votes each item of these meetings is compared with: filed decisions outside quarantined N-PX rows, or the
-    accepted rows of a provider."""
+    """The votes each item of these meetings is compared with: the index fund's filed votes (for our own
+    meetings those on the same company and day) outside quarantined N-PX rows, or the accepted rows of a provider."""
     if source == NPX:
         quarantined = select(VoteNpxRowModel.decision_id).where(VoteNpxRowModel.status == "quarantined", VoteNpxRowModel.decision_id.is_not(None))
         q = (select(VoteDecisionModel.item_id, VoteDecisionModel.vote).join(VoteItemModel, VoteItemModel.item_id == VoteDecisionModel.item_id)
+             .join(VoteMeetingModel, VoteMeetingModel.meeting_id == VoteItemModel.meeting_id).where(VoteMeetingModel.source != HOUSE_SOURCE)
              .where(VoteItemModel.meeting_id.in_(meeting_ids), VoteDecisionModel.decision_id.not_in(quarantined)))  # fmt: skip
     else:
         p = VoteProviderRecommendationModel
         q = (select(p.item_id, p.recommendation).join(VoteItemModel, VoteItemModel.item_id == p.item_id)
              .where(VoteItemModel.meeting_id.in_(meeting_ids), p.provider == source, p.status == "accepted"))  # fmt: skip
-    votes: dict[str, list[str]] = {}
+    votes: dict[str, list[str]] = vote_twins.filing_votes(s, meeting_ids) if source == NPX else {}
     for item_id, vote in s.execute(q):
         votes.setdefault(item_id, []).append(vote)
     return votes
@@ -222,13 +243,13 @@ def propose_class(s: Session, item_id: str, source: str, cls: str, reason: str, 
     return _row(row)
 
 
-def decide_class(s: Session, item_id: str, source: str, cls: str, reason: str, actor: str, role: str) -> dict:
+def decide_class(s: Session, item_id: str, source: str, cls: str, reason: str, actor: str, role: str, approves_own: bool = False) -> dict:
     """An approver who did not propose the class decides it; a decided class is final."""
     _lock(s)
     meeting_id = _item_meeting(s, item_id)
     latest = latest_freeze(s, meeting_id)
     model = s.get(VoteShadowDisagreementModel, (item_id, source, latest.version)) if vote_season.is_frozen(latest and _row(latest)) else None
-    decided = vote_season.decide_class(model and _row(model), f"{item_id} against {source}", cls, reason, actor, role, datetime.now(UTC))
+    decided = vote_season.decide_class(model and _row(model), f"{item_id} against {source}", cls, reason, actor, role, datetime.now(UTC), approves_own)
     model.decided_class, model.decided_by, model.decided_at, model.decision_reason = (decided[k] for k in ("decided_class", "decided_by", "decided_at", "decision_reason"))
     s.flush()
     return decided

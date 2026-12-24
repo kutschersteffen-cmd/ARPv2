@@ -10,6 +10,7 @@ import { STATUS_TEXT, primaryCitation, type FactFilters } from "./company/compan
 import { SimulatedEsg } from "./company/SimulatedEsg";
 import { RiskFactorsSection } from "./company/RiskFactorsSection";
 import { TransitionSection } from "./company/TransitionSection";
+import { apiMessage } from "../lib/apiError";
 
 // ponytail: one page of 500 facts (the API maximum); add paging when a company carries more.
 const LIMIT = 500;
@@ -40,12 +41,12 @@ function CompanyView({ companyRef }: { companyRef: string }) {
         setCompany(c);
         document.title = `${c.name} · ARP`;
       },
-      (err: Error) => setError(err.message.startsWith("404") ? "notfound" : err.message),
+      (err: Error) => setError(err.message.startsWith("404") ? "notfound" : apiMessage(err)),
     );
   }, [companyRef]);
 
   useEffect(() => {
-    api.getCompanyTransition(companyRef).then(setTransition, (err: Error) => setTransitionError(err.message));
+    api.getCompanyTransition(companyRef).then(setTransition, (err: Error) => setTransitionError(apiMessage(err)));
   }, [companyRef]);
 
   useEffect(() => {
@@ -59,7 +60,7 @@ function CompanyView({ companyRef }: { companyRef: string }) {
         // Fields seen so far stay pickable after narrowing to one.
         setFieldIds((known) => [...new Set([...known, ...r.map((x) => x.field_id)])].sort());
       },
-      (err: Error) => live && setRowsError(err.message),
+      (err: Error) => live && setRowsError(apiMessage(err)),
     );
     return () => {
       live = false;
@@ -73,7 +74,7 @@ function CompanyView({ companyRef }: { companyRef: string }) {
     setTrailError("");
     api.getFactTrail(selected).then(
       (t) => live && setTrail(t),
-      (err: Error) => live && setTrailError(err.message),
+      (err: Error) => live && setTrailError(apiMessage(err)),
     );
     return () => {
       live = false;
@@ -121,7 +122,7 @@ function CompanyView({ companyRef }: { companyRef: string }) {
   if (error === "notfound") {
     return (
       <div className="page scr-page scr-flat">
-        <DataHubHead title="Company not found" crumbs={[["Companies", "#/companies"], ["Company not found"]]} />
+        <DataHubHead title="Company not found" />
         <p className="muted">
           No company matches <span className="mono">{companyRef}</span>. <a href="#/companies">Search for a company</a>
         </p>
@@ -135,7 +136,6 @@ function CompanyView({ companyRef }: { companyRef: string }) {
     <div className="page scr-page scr-flat company-page">
       <DataHubHead
         title={company?.name ?? companyRef}
-        crumbs={[["Companies", "#/companies"], [company?.name ?? companyRef, `#/companies/${encodeURIComponent(companyRef)}`], ["Facts"]]}
       />
       {error && <p className="error-text" role="alert">{error}</p>}
       {company && (
@@ -229,7 +229,7 @@ function CompanyView({ companyRef }: { companyRef: string }) {
           )}
         </form>
         <p className="muted" role="status">
-          {rowsError ? "" : rows == null ? "Loading…" : `${rows.length}${rows.length === LIMIT ? "+" : ""} ${rows.length === 1 ? "fact" : "facts"}${filters.asOf ? ` as they stood on ${filters.asOf}` : ", current values"}`}
+          {rowsError ? "" : rows == null ? <span className="loading">Loading…</span> : `${rows.length}${rows.length === LIMIT ? "+" : ""} ${rows.length === 1 ? "fact" : "facts"}${filters.asOf ? ` as they stood on ${filters.asOf}` : ", current values"}`}
         </p>
         {rowsError && <p className="error-text" role="alert">{rowsError}</p>}
         {rows && rows.length > 0 && (

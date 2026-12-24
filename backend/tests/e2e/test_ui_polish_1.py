@@ -83,10 +83,10 @@ def test_reviewer_field_returns_after_sign_out(page):
 def test_ac8_badge_padding(page):
     from tests.e2e.test_app_smoke import _long_badge
 
-    page.route("**/api/review/items/summary", _long_badge)
+    page.route("**/api/inbox", _long_badge)
     _open(page, "/#/stewardiq")
     badge = page.locator("nav.wb-rail .wb-count").first
-    assert badge.inner_text() == "100"  # the Inbox count is the number of Inbox rows
+    assert badge.inner_text() == "100"  # the Inbox count is the number of tasks
     assert badge.bounding_box()["height"] <= 24
 
 
@@ -95,7 +95,7 @@ def test_ac8_badge_padding(page):
 
 def test_ac2_argus_head_has_no_duplicate_links(page):
     _open(page, "/#/argus")
-    head = page.locator("main#main header.scr-head").first  # the page's own head (spec research-workbench, slice 5: one Start extraction control)
+    head = page.locator("main#main .page-sub").first  # the row of buttons under the page's head (spec research-workbench, slice 5: one Start extraction control)
     head.wait_for()
     assert head.get_by_role("link", name="Walkthrough").count() == 0
     assert head.get_by_role("link", name="XBRL Facts").count() == 0
@@ -117,7 +117,7 @@ def test_ac10_captions_and_passes_on(page):
 
 
 # legacy-screens-linear: no hub is left; the Runs screens have the shared head and no tab strip above it.
-@pytest.mark.parametrize("path,title", [("/#/argus/runs", "Argus View / Run history")])
+@pytest.mark.parametrize("path,title", [("/#/argus/runs", "Run history")])
 def test_ac6_hub_title_shows_and_links_are_tabs(page, path, title):
     _open(page, path)
     h1 = page.locator("main h1").first

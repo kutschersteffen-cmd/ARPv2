@@ -11,7 +11,9 @@ import re
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
@@ -19,6 +21,7 @@ from typing import Literal
 
 import arp.compute_client as compute_client
 from arp.config import Settings, get_settings
+from arp.core.pdf_text import PAGE_TEXT_VERSION, page_text, pymupdf_page_text
 from arp.core.safe_path import UnsafeIdentifierError, safe_id
 from arp.core.zip_guard import check_zip
 from arp.db.doc_identity import CORRECTION_MARKERS, assign_identity, published_at_for
@@ -47,6 +50,7 @@ from arp.normalise.units import lookup_scale
 from arp.platform.storage.indexing_config import IndexingConfig
 from arp.schemas.common import CompanyRef, DocType, SourceDocument, TableCell, TableSpan
 from arp.storage.document_store import DocumentContentStore, derive_doc_id
+from arp.storage.parsed_content_cache import ParsedContent
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +64,29 @@ _DOCX_SUFFIXES = {".docx"}
 # `cursor += len(text) + 2` page-join arithmetic in _extract_pdf_text --
 # since that silently changes what a cached page_breaks means without
 # changing any package version.
-_PARSER_LOGIC_VERSION = 3  # bumped: table spans from Docling's table structure (E45)
+_PARSER_LOGIC_VERSION = 4  # 4: "&", "<", ">" and "_" stay as the report prints them
 
 
 # Set once docling failed to load in this process: PDFs are then read with pypdf (sticky, so docling is not retried).
 _plain_pdf = False
+
+_on_pages: ContextVar[Callable[[int, int], None] | None] = ContextVar("on_pages", default=None)
+
+
+@contextmanager
+def page_progress(report: Callable[[int, int], None]) -> Iterator[None]:
+    """Within it, a PDF parse calls `report(pages read, pages of all)` as it goes; Docling reading a whole document at once
+    reports nothing until it ends."""
+    token = _on_pages.set(report)
+    try:
+        yield
+    finally:
+        _on_pages.reset(token)
+
+
+def _report_pages(done: int, total: int) -> None:
+    if report := _on_pages.get():
+        report(done, total)
 
 
 def parser_version(settings: Settings | None = None) -> str:
@@ -79,13 +101,49 @@ def parser_version(settings: Settings | None = None) -> str:
     The text reader (`pdf_parser="text"`) has its own key. `settings`: the run's (None: the app's)."""
     settings = settings if settings is not None else get_settings()
     if settings.pdf_parser == "text":
-        return _remote_parser_version() + ("|pdf=text" if _pymupdf_importable() else "|pdf=text-pypdf")
+        reader = "text" if _pymupdf_importable() else "text-pypdf"
+        return _remote_parser_version() + f"|raised={PAGE_TEXT_VERSION}|pdf={reader}"
     hybrid = ""
     if preset := _hybrid_preset(settings):
         hybrid = f"|hybrid={preset}|tf={_effective_tableformer_mode()}|fast={FAST_READER_VERSION}"
         if _parse_service_reads(settings):  # after a failed call the parse ran here: its key says so
             hybrid += f"|compute={settings.compute_parse_url}"
-    return _docling_parser_version() + hybrid + ("|pdf=pypdf" if _plain_pdf else "")
+    return _docling_parser_version() + hybrid + (f"|raised={PAGE_TEXT_VERSION}|pdf=pypdf" if _plain_pdf else "")
+
+
+# Readings made under the label part on the right stay in use under the one on the left, with their own label, so an
+# upgrade does not read every report again. Only for a pair whose readings were compared (PR 1055: no number lost;
+# logic 4 only stops writing "&" as "&amp;"). The newest step comes first.
+_KEEPS_READINGS_OF = {
+    "logic=4|docling=": "logic=3|docling=",  # with "docling=": the labels of SEC filings count their logic on their own
+    "|docling=2.144.0|docling-core=2.105.0|": "|docling=2.140.0|docling-core=2.101.1|",
+}
+
+
+def earlier_version(version: str) -> str | None:
+    """The label one step before `version` whose stored readings stay in use; None when there is none."""
+    return next((version.replace(now, before) for now, before in _KEEPS_READINGS_OF.items() if now in version), None)
+
+
+def earlier_versions(version: str) -> list[str]:
+    """Every earlier label whose stored readings stay in use under `version`, oldest first."""
+    labels: list[str] = []
+    while (earlier := earlier_version(version)) is not None:
+        labels.insert(0, earlier)
+        version = earlier
+    return labels
+
+
+def earlier_reading(content_store: DocumentContentStore, content_key: str, version: str) -> ParsedContent | None:
+    """The oldest reading of the document that stays in use under `version`."""
+    return next((kept for v in earlier_versions(version) if (kept := content_store.lookup(content_key, v))), None)
+
+
+def stored_reading(content_store: DocumentContentStore, content_key: str, settings: Settings | None = None) -> ParsedContent | None:
+    """The stored reading the app uses for a document: one from before the upgrade first, so the citations and the
+    index made from it keep matching; None when the document has to be read."""
+    version = parser_version(settings)
+    return earlier_reading(content_store, content_key, version) or content_store.lookup(content_key, version)
 
 
 def other_reader(settings: Settings | None) -> Settings | None:
@@ -202,6 +260,12 @@ def _has_text_layer(path: Path, sample: int = 5, min_chars: int = 50) -> bool:
 _DOCLING_LOCK = threading.Lock()
 # What the current thread's parse saw (ocr, tables_found, compute, routing), read by parse_file_with_report.
 _parse_facts = threading.local()
+
+
+def _markdown(doc, page_no: int | None = None) -> str:
+    """The document (or one page of it) as markdown with its signs as printed: by default Docling writes "R&D" as
+    "R&amp;D" in running text, and a quote of it then no longer matches the report."""
+    return doc.export_to_markdown(page_no=page_no, escape_html=False, escape_underscores=False)
 
 
 def _convert(path: Path):
@@ -375,7 +439,7 @@ def _extract_pdf_text_plain(path: Path) -> tuple[str, list[int], list[TableSpan]
 def _pypdf_pages(path: Path) -> list[str]:
     from pypdf import PdfReader
 
-    return [page.extract_text() or "" for page in PdfReader(path).pages]
+    return [page_text(page) for page in PdfReader(path).pages]
 
 
 def _join_pages(parts: list[str]) -> tuple[str, list[int], list[TableSpan]]:
@@ -395,7 +459,10 @@ def _extract_pdf_text_pages(path: Path) -> tuple[str, list[int], list[TableSpan]
         with pymupdf.open(str(path)) as doc:
             if doc.needs_pass and not doc.authenticate(""):
                 raise ValueError(f"PDF is encrypted with a user password: {path.name}")
-            parts = [page.get_text("text") for page in doc]
+            parts = []
+            for page in doc:
+                parts.append(pymupdf_page_text(page))
+                _report_pages(len(parts), len(doc))
         _parse_facts.text_reader = "pymupdf-text"
     else:
         parts = _pypdf_pages(path)
@@ -422,7 +489,7 @@ def _extract_pdf_text_local(path: Path, settings: Settings | None = None) -> tup
     page_breaks: list[int] = []
     cursor = 0
     for page_no in sorted(doc.pages.keys()):
-        text = doc.export_to_markdown(page_no=page_no)
+        text = _markdown(doc, page_no)
         page_breaks.append(cursor)
         parts.append(text)
         cursor += len(text) + 2  # matches the "\n\n" join below
@@ -519,6 +586,7 @@ def _convert_pages(
             cp = checkpoint_path(cp_dir, file_hash, cfg_hash, pno)
             write_page_checkpoint(cp, texts[pno], spans[pno])
             used_cps.append(cp)
+        _report_pages(len(page_texts), len(src))
         return found
 
     size = settings.docling_batch_pages
@@ -563,7 +631,7 @@ def _convert_page_subset(
             subset.close()
         with _DOCLING_LOCK:
             doc = _docling_converter(ocr, tf_mode).convert(tmp_name).document
-        texts = {pno: doc.export_to_markdown(page_no=pos) for pos, pno in enumerate(pages, start=1)}
+        texts = {pno: _markdown(doc, pos) for pos, pno in enumerate(pages, start=1)}
         batch_breaks: list[int] = []
         cursor = 0
         for pno in pages:
@@ -611,7 +679,7 @@ def _extract_docx_text(path: Path) -> tuple[str, list[TableSpan]]:
     page number."""
     check_zip(path)
     doc = _convert(path)
-    text = doc.export_to_markdown()
+    text = _markdown(doc)
     return text, table_spans_from_docling(doc, text)
 
 
@@ -730,8 +798,11 @@ class _ParsedAsPlain(Exception):
 
 def cached_parse(content_store: DocumentContentStore, path: Path, parse, settings: Settings | None = None):
     """The content store's parse of `path`, cached under the parser version that produced it: a docling run that failed
-    during `parse` left pypdf text, which is stored under the pypdf version and never under docling's."""
+    during `parse` left pypdf text, which is stored under the pypdf version and never under docling's. A reading kept
+    from before a docling upgrade is used as it is; the result's `parser_version` says which one it was."""
     version = parser_version(settings)
+    if earlier_versions(version) and (kept := earlier_reading(content_store, content_store.content_key_for_file(path), version)):
+        return kept
 
     def run(p: Path) -> tuple:
         out = parse(p)
@@ -746,12 +817,18 @@ def cached_parse(content_store: DocumentContentStore, path: Path, parse, setting
             path, parser_version=parser_version(settings), parse=lambda _path, result=plain.result: result)
 
 
+def _reason(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"[:200]
+
+
 class LocalFileDocumentSource(DocumentSource):
     """Reads documents from `documents_dir/<company_id>/<doc_type>/*`.
 
     This is the convention used both by manual user uploads and by the
     discovery crawler's downloader, so anything the crawler finds is
     immediately visible to the extraction pipeline with no extra wiring.
+    Reports stored under another id of the company are read too, and keep the
+    id of the folder they are in.
     """
 
     name = "local_files"
@@ -773,6 +850,7 @@ class LocalFileDocumentSource(DocumentSource):
         # (content_key, suffix) of files intake already accepted: unchanged bytes aren't re-checked every fetch.
         self._accepted: set[tuple[str, str]] = set()
         self.parse_errors: dict[str, str] = {}  # file name -> why its last parse failed, for the error that names it
+        self.unread: dict[str, dict[str, str]] = {}  # company id -> file name -> why its last fetch got no text from the file
 
     @functools.cached_property
     def _blob_store(self):
@@ -812,7 +890,7 @@ class LocalFileDocumentSource(DocumentSource):
                 "chart_pages": chart_pages_of(parsed.parse_report),
                 "sha256": parsed.text_sha256,
                 "content_key": parsed.content_key,
-                "parser_version": parser_version(self._settings),
+                "parser_version": parsed.parser_version,
             }
 
         text, page_breaks, table_spans, report = parse_file_with_report(file_path, settings=self._settings)
@@ -885,9 +963,9 @@ class LocalFileDocumentSource(DocumentSource):
             if self._content_store is not None:
                 self._content_store.set_storage_uri(doc_id, storage_uri)
 
-    def _intake_all(self, entries: list[tuple[Path, DocType]]) -> list[tuple[Path, DocType]]:
+    def _intake_all(self, entries: list[tuple[Path, DocType]], unread: dict[str, str]) -> list[tuple[Path, DocType]]:
         """Blocking, sorted-order intake over one company's files. Non-accepted
-        files stay on disk; the verdict is only recorded in _intake.jsonl."""
+        files stay on disk; the verdict goes to _intake.jsonl and, except for a duplicate, to `unread`."""
         seen: dict[str, str] = {}
         accepted = []
         for file_path, doc_type in entries:
@@ -905,6 +983,7 @@ class LocalFileDocumentSource(DocumentSource):
                     result = check_intake(file_path, key, seen=seen)
             except Exception as exc:  # noqa: BLE001 - one unreadable file must not abort the fetch
                 logger.warning("Intake failed for %s: %s", file_path, exc)
+                unread[file_path.name] = _reason(exc)
                 try:
                     append_intake(
                         self.documents_dir, file_path, key,
@@ -918,11 +997,19 @@ class LocalFileDocumentSource(DocumentSource):
                 accepted.append((file_path, doc_type))
             else:
                 append_intake(self.documents_dir, file_path, key, result)
+                if result.state != IntakeState.DUPLICATE:
+                    unread[file_path.name] = result.reason
         return accepted
+
+    def _folders(self, company_id: str) -> list[Path]:
+        """Blocking: the company's own folder and the ones its stored reports are in under another id of it."""
+        ids = [company_id, *(self._content_store.folders_of(company_id) if self._content_store else [])]
+        folders = [self.documents_dir / safe_id(i, label="company_id") for i in dict.fromkeys(ids)]
+        return [folder for folder in folders if folder.exists()]
 
     async def fetch(self, company: CompanyRef, doc_types: list[DocType] | None = None) -> list[SourceDocument]:
         try:
-            company_dir = self.documents_dir / safe_id(company.company_id, label="company_id")
+            company_dirs = await asyncio.to_thread(self._folders, company.company_id)
         except UnsafeIdentifierError:
             # A malformed company_id (e.g. containing "..") has no local
             # documents by definition -- fail this one company closed
@@ -930,11 +1017,10 @@ class LocalFileDocumentSource(DocumentSource):
             # abort the whole batch over one bad universe row.
             logger.warning("Rejected unsafe company_id in local document fetch: %r", company.company_id)
             return []
-        if not company_dir.exists():
-            return []
+        unread = self.unread[company.company_id] = {}
         wanted = set(doc_types) if doc_types else None
         file_entries: list[tuple[Path, DocType]] = []
-        for doc_type_dir in sorted(company_dir.iterdir()):
+        for doc_type_dir in sorted(d for company_dir in company_dirs for d in company_dir.iterdir()):
             if not doc_type_dir.is_dir():
                 continue
             try:
@@ -948,23 +1034,25 @@ class LocalFileDocumentSource(DocumentSource):
                     file_entries.append((file_path, doc_type))
 
         async def _fetch_one(file_path: Path, doc_type: DocType) -> tuple[Path, DocType, SourceDocument] | None:
+            filed_under = file_path.parent.parent.name
             async with self._parse_sem:
                 try:
                     extra = await asyncio.to_thread(
-                        self._parse_and_identify, file_path, company.company_id, doc_type
+                        self._parse_and_identify, file_path, filed_under, doc_type
                     )
                 except Exception as exc:  # noqa: BLE001 - isolate one bad file from the whole fetch
                     logger.warning("Failed to parse %s: %s", file_path, exc)
-                    self.parse_errors[file_path.name] = f"{type(exc).__name__}: {exc}"[:200]
+                    self.parse_errors[file_path.name] = unread[file_path.name] = _reason(exc)
                     return None
             self.parse_errors.pop(file_path.name, None)  # parsed this time: an earlier failure's reason is stale
             if not extra["full_text"].strip():
+                unread[file_path.name] = "no text found"
                 return None
             language = detect_language(extra["full_text"])
             doc = SourceDocument(
                 language=language,
                 decimal=decimal_for(language),
-                company_id=company.company_id,
+                company_id=filed_under,
                 doc_type=doc_type,
                 title=file_path.name,
                 local_path=str(file_path),
@@ -972,7 +1060,7 @@ class LocalFileDocumentSource(DocumentSource):
             )
             return file_path, doc_type, doc
 
-        accepted = await asyncio.to_thread(self._intake_all, file_entries)
+        accepted = await asyncio.to_thread(self._intake_all, file_entries, unread)
         results = await asyncio.gather(*(_fetch_one(fp, dt) for fp, dt in accepted))
         items = [r for r in results if r is not None]
         if self._content_store is None:

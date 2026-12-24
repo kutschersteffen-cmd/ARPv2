@@ -158,19 +158,19 @@ def test_saved_universes_with_the_same_name_differ_by_their_time(page):
              "status": "saved", "by": None, "count": 3, "used_by": []} for i in (0, 1)]
     page.route("**/api/outputs?kind=universe", lambda route: route.fulfill(json={"outputs": outs}))
     page.goto(f"{URL}/#/argus/{_flow(page.request)}/1")
-    options = page.get_by_label("Or pick a saved universe").locator("option")
-    options.nth(2).wait_for(state="attached")
-    texts = options.all_inner_texts()[1:]
+    options = page.get_by_label("Index, portfolio or saved universe").locator("optgroup[label='Saved universes'] option")
+    options.nth(1).wait_for(state="attached")
+    texts = options.all_inner_texts()
     assert len(set(texts)) == 2 and all(re.search(r" \d{2}:\d{2}$", t) for t in texts), texts  # AC-61
 
 
 def test_a_step_that_does_not_exist_goes_to_the_furthest_step(page):
-    fid = _flow(page.request, f"name\nAcme {TAG}\n", step=2)
+    fid = _flow(page.request, f"name\nAcme {TAG}\n", step=2, companies_confirmed=True)
     for bad in ("7", "2.5", "-1"):  # AC-104
         page.goto(f"{URL}/#/argus/{fid}/{bad}")
         page.wait_for_function(f"() => location.hash === '#/argus/{fid}/1'")  # the documents are part of step 1 now (spec research-workbench, slice 5)
         page.get_by_role("table", name="Files").wait_for()
-        assert page.locator("aside.wb-list ol.dot-stepper > li").nth(0).get_attribute("aria-current") == "step"
+        assert page.get_by_role("group", name="Extraction").locator("li a").nth(1).get_attribute("aria-current") == "page"
     new = _flow(page.request)  # AC-105: a real step the flow has not reached still opens
     page.goto(f"{URL}/#/argus/{new}/3")
     page.get_by_role("region", name="What to extract").wait_for()
@@ -178,12 +178,11 @@ def test_a_step_that_does_not_exist_goes_to_the_furthest_step(page):
 
 
 def test_an_error_banner_has_no_status_number(page):
-    fid = _flow(page.request, step=2, source="filings")
-    page.goto(f"{URL}/#/argus/{fid}/2")
-    page.get_by_role("button", name="Find documents").click()
-    alert = page.get_by_role("alert")
+    page.goto(f"{URL}/#/argus/{_flow(page.request)}/1")
+    page.locator('.stp-rail input[type="file"]').set_input_files({"name": "u.json", "mimeType": "application/json", "buffer": b"{not json"})
+    alert = page.locator("#main").get_by_role("alert")
     alert.wait_for()
-    assert alert.inner_text() == "Add companies in step 1 first."  # AC-106
+    assert alert.inner_text().strip() and not re.match(r"\d{3}\b", alert.inner_text())  # AC-106
 
 
 FOCUSED = "(x) => (document.activeElement.getAttribute('aria-label') || document.activeElement.getAttribute('href') || document.activeElement.tagName) === x"
@@ -251,13 +250,11 @@ def test_phone_labels_stay_on_one_line(page):
 
 def test_step_2_keeps_a_passing_upload_and_labels_type_and_state(page, tmp_path):
     a, b = f"Applewood {TAG}", f"Birchwood {TAG}"
-    fid = _flow(page.request, f"name\n{a}\n{b}\n", step=2, reporting_year=2025, source="upload")
+    fid = _flow(page.request, f"name\n{a}\n{b}\n", step=2, reporting_year=2025, companies_confirmed=True)
     page.goto(f"{URL}/#/argus/{fid}/1")
-    page.get_by_label(a, exact=True).wait_for()
-    imp = page.get_by_label("From the import folder (not available yet)", exact=True)  # AC-86
-    assert imp.is_disabled() and "Available once" not in page.locator(".argus-sources").inner_text()
-    heights = page.locator(".argus-source").evaluate_all("ls => ls.map(l => l.getBoundingClientRect().height)")
-    assert heights[1] == heights[0]  # one line, like its neighbour
+    page.get_by_label(a, exact=True).wait_for(state="attached")
+    assert page.get_by_role("button", name=f"Add a document for {a}").count() == 1  # one company at a time, or many files at once
+    assert page.get_by_label("Documents for many companies").count() == 1
 
     files = page.get_by_role("table", name="Files")
     for name, stem in ((a, "a"), (b, "b")):
@@ -265,7 +262,7 @@ def test_step_2_keeps_a_passing_upload_and_labels_type_and_state(page, tmp_path)
         page.get_by_label(name, exact=True).set_input_files(str(pdf))
         files.get_by_text(pdf.name).wait_for()
     page.get_by_text("Continue with 2 files for 2 companies").wait_for()  # AC-81: nothing else was clicked
-    go = page.get_by_role("button", name="Continue to profile")
+    go = page.get_by_role("button", name="Continue to extraction profile")
     go.wait_for()
     assert go.is_enabled()
     assert files.locator("tr", has_text="a-2025.pdf").locator('td[data-label="Type"]').inner_text() == "Annual report (SEC 10-K)"  # AC-83 (label of 10-K changed by spec argus-annual-report)
@@ -312,7 +309,7 @@ def test_a_saved_schema_with_long_texts_keeps_its_layout(page):
     table = _choose(page, name)
     table.get_by_text("Meaning 3").wait_for()
     # no word of a field name or an ordinary unit is broken across lines ("USD / milli / ons")
-    broken = table.locator('td[data-label="Field"], td[data-label="Unit"]').evaluate_all("""tds => tds.flatMap(td => {
+    broken = table.locator('td[data-label="Field"] .xbrl-name').evaluate_all("""tds => tds.flatMap(td => {
         const node = td.firstChild, out = [];
         for (const m of (node && node.nodeType === 3 ? node.data : '').matchAll(/\\S+/g)) {
             const r = document.createRange();
@@ -323,12 +320,12 @@ def test_a_saved_schema_with_long_texts_keeps_its_layout(page):
         return out;
     })""")
     assert broken == [], broken
-    # CI's fonts are wider than a laptop's: the layout must hold with them too, so widen the Type column's text
-    page.add_style_tag(content=".argus-schema-fields td.mono { letter-spacing: 0.35em; }")
+    # CI's fonts are wider than a laptop's: the layout must hold with them too, so widen the line with type and unit
+    page.add_style_tag(content=".argus-schema-fields .xbrl-sub { letter-spacing: 0.1em; }")
     widths = table.locator("thead th").evaluate_all("ths => ths.map(th => th.getBoundingClientRect().width)")
-    assert widths[3] >= 240 and widths[4] >= 240, widths  # AC-87
+    assert widths[1] >= 200, widths  # AC-87
     assert page.locator(".argus-schema-fields .table-wrap").evaluate("el => el.scrollWidth <= el.clientWidth")  # and nothing is cut off
-    cells = table.locator('td[data-label="Look in"]')
+    cells = table.locator('td[data-label="Definition and instructions"]')
     for i in range(4):  # AC-88
         assert cells.nth(i).get_by_role("button", name="Show more").count() == 1
         lines = cells.nth(i).locator(".argus-clamp").evaluate("el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).fontSize)")
@@ -346,53 +343,39 @@ def test_a_saved_schema_with_long_texts_keeps_its_layout(page):
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
 
 
-def _add_field(page, name, position):
-    page.get_by_role("button", name="Add field").click()
-    page.get_by_label(f"Field {position} name").fill(name)
-
-
-def _save_version(page, expect):
-    page.get_by_role("button", name=re.compile(r"^Save as v\d+$")).click()
-    table = page.get_by_role("table", name="Fields to extract")
-    table.get_by_text(expect, exact=True).wait_for()
-    return table
-
-
 def test_added_fields_get_ids_no_other_schema_or_field_has(page):
     api = page.request
-    alpha, beta, gamma = f"Alpha {TAG}", f"Beta {TAG}", f"Gamma {TAG}"
-    for key, name in (("a", alpha), ("b", beta), ("g", gamma)):
+    keys = {"a": f"Alpha {TAG}", "g": f"Gamma {TAG}"}
+    for key, name in keys.items():
         _schema(api, key, name, _fields(key, 2))
-    page.goto(f"{URL}/#/argus/{_flow(api)}/3")
-    page.on("dialog", lambda d: d.accept())  # Release asks first
 
-    _choose(page, alpha)
-    _add_field(page, "Revenue", 3)
-    _save_version(page, "Revenue")
-    page.get_by_role("button", name="Release", exact=True).click()
-    page.get_by_role("heading", name=re.compile(rf"{alpha}.*released")).wait_for()
-    _choose(page, beta)
-    _add_field(page, "Capex", 3)
-    table = _save_version(page, "Capex")  # AC-91
-    assert table.locator("tbody tr").count() == 3 and page.get_by_role("alert").count() == 0
-    table = _choose(page, alpha)  # AC-92
-    table.get_by_text("Revenue", exact=True).wait_for()
-    assert table.locator("tbody tr").nth(2).locator('td[data-label="Field"]').inner_text() == "Revenue"
+    def add(name, version):
+        page.get_by_role("button", name="Add field").click()
+        page.get_by_label("Field name").fill(name)
+        page.get_by_role("combobox", name="Type", exact=True).select_option(label="Number")
+        page.get_by_label("What it asks").fill("Meaning")
+        page.get_by_label("Extraction instructions").fill("Annual report")
+        page.get_by_role("region", name="Field").get_by_role("button", name="Add field").click()
+        page.get_by_label("Field name").wait_for(state="detached")
+        assert page.locator("#main").get_by_role("alert").count() == 0
+        page.get_by_text(f"v{version} · draft").first.wait_for()
 
-    _choose(page, gamma)  # AC-94: two added, the first left blank
-    page.get_by_role("button", name="Add field").click()
-    _add_field(page, "Second", 4)
-    _save_version(page, "Second")
-    _add_field(page, "X", 4)
-    _save_version(page, "X")
-    ids = [f["field_id"] for f in _ok(api.get(f"{API}/api/extraction/schemas/sch_g_{TAG}"))["fields"]]
-    assert len(ids) == 4 and len(set(ids)) == 4, ids
+    page.goto(f"{URL}/#/transition/workbench/sch_a_{TAG}")  # AC-91, AC-92
+    add("Revenue", 1)
+    page.goto(f"{URL}/#/transition/workbench/sch_g_{TAG}")  # AC-94: one field is typed at a time
+    add("Second", 1)
+    add("X", 1)
+    stored = {key: _ok(api.get(f"{API}/api/extraction/schemas/sch_{key}_{TAG}"))["fields"] for key in keys}
+    assert [f["name"] for f in stored["a"]] == ["a field 0", "a field 1", "Revenue"]
+    assert [f["name"] for f in stored["g"]] == ["g field 0", "g field 1", "Second", "X"]
+    ids = [f["field_id"] for fields in stored.values() for f in fields]
+    assert len(set(ids)) == len(ids) == 7, ids
 
 
 def test_release_asks_first(page, tmp_path):
     api = page.request
     names = [f"{n} {TAG}" for n in ("Ash", "Beech", "Cherry")]
-    fid = _flow(api, "name\n" + "\n".join(names) + "\n", reporting_year=2025, step=3)
+    fid = _flow(api, "name\n" + "\n".join(names) + "\n", reporting_year=2025, step=3, companies_confirmed=True)
     for i, c in enumerate(_ok(api.get(f"{API}/api/argus/flows/{fid}"))["companies"]):
         pdf = make_pdf(tmp_path / f"r{i}.pdf", [f"{c['name']} Annual Report 2025", FILLER], n_pages=2).read_bytes()
         files = _ok(api.post(f"{API}/api/argus/flows/{fid}/documents/upload", multipart={
@@ -403,54 +386,22 @@ def test_release_asks_first(page, tmp_path):
     page.goto(f"{URL}/#/argus/{fid}/3")
     _choose(page, s)
     page.get_by_role("button", name="Continue to check").click()  # the Check step names what the Start will do
-    trial = page.locator(".flow-summary li", has_text="A draft runs on one company only")
+    trial = page.get_by_role("group", name="Start the run").get_by_text("A draft runs on one company only")
     trial.wait_for()
-    page.get_by_role("link", name="Change the schema or the settings").click()
-    asked = []
-    page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
-    page.get_by_role("button", name="Release", exact=True).click()
-    assert asked == [f"Release {s} v1? A released version cannot be changed or withdrawn. It then extracts all 3 companies."]  # AC-95
-    assert page.get_by_role("button", name="Release", exact=True).count() == 1  # AC-96
-    page.once("dialog", lambda d: d.accept())
-    page.get_by_role("button", name="Release", exact=True).click()
-    page.get_by_role("button", name="Release", exact=True).wait_for(state="detached")
-    page.get_by_role("button", name="Continue to check").click()
-    page.get_by_text(f"Schema: {s} v1.").wait_for()  # AC-97: the released version runs on all 3 companies, so the one-company note is gone
+    page.goto(f"{URL}/#/transition/workbench/sch_rel_{TAG}")  # a schema is released in the Schema Workbench
+    release = page.get_by_role("button", name="Release", exact=True)
+    release.click()
+    page.get_by_role("heading", name=f"Release {s}").wait_for()  # AC-95: a page of its own says what is released first
+    assert "never changes" in page.locator("#main").inner_text()
+    page.get_by_role("button", name="Back to the draft").click()
+    page.get_by_text("v1 · draft").first.wait_for()  # AC-96
+    release.click()
+    page.get_by_role("heading", name=f"Release {s}").wait_for()
+    release.click()
+    page.get_by_text("Released. You can now choose it in Argus View.").wait_for()
+    page.goto(f"{URL}/#/argus/{fid}/check")
+    page.get_by_role("region", name="Check").get_by_text(f"{s} v1", exact=True).wait_for()  # AC-97: the released version runs on all 3 companies, so the one-company note is gone
     expect(trial).to_have_count(0)
-
-
-def test_an_unsaved_draft_survives_a_reload_and_stays_in_its_flow(page):
-    # as the server drafts them: with the list fields the editor reads
-    drafted = {"schema_id": f"sch_d_{TAG}", "name": f"Drafted {TAG}",
-               "fields": [{**f, "unit": None, "required": False, "source_doc_types": [], "seed_keywords": []} for f in _fields("d", 2)]}
-    page.route("**/api/extraction/schemas/draft", lambda route: route.fulfill(json=drafted))
-    page.route("**/api/extraction/schemas/suggest-rules", lambda route: route.fulfill(json={"rules": [], "helper_fields": []}))
-    first, second = _flow(page.request), _flow(page.request)
-    words = page.get_by_label("What should be extracted?")
-    page.goto(f"{URL}/#/argus/{first}/3")
-    words.fill("Green capex and its share")
-    page.get_by_role("button", name="Draft fields").click()
-    page.get_by_label("Field 2 name").wait_for()
-    page.wait_for_function("() => !document.body.innerText.includes('Suggesting rules')")
-
-    page.reload()  # AC-98
-    page.get_by_label("Field 2 name").wait_for()
-    assert [page.get_by_label(f"Field {i} name").input_value() for i in (1, 2)] == ["d field 0", "d field 1"]
-    assert words.input_value() == "Green capex and its share"
-    assert "not saved" in page.get_by_role("heading", name=re.compile(f"Drafted {TAG}")).inner_text()
-
-    page.goto(f"{URL}/#/argus/{second}/3")  # AC-100
-    page.get_by_text("Choose a saved schema or a template").wait_for()
-    assert page.get_by_label("Field 1 name").count() == 0 and words.input_value() == ""
-
-    page.goto(f"{URL}/#/argus/{first}/3")  # AC-99
-    page.get_by_label("Field 2 name").wait_for()
-    page.get_by_role("button", name="Save as a draft schema").click()
-    table = page.get_by_role("table", name="Fields to extract")
-    table.get_by_text("d field 1").wait_for()
-    page.reload()
-    table.get_by_text("d field 1").wait_for()
-    assert page.get_by_text("not saved").count() == 0 and page.get_by_label("Field 1 name").count() == 0
 
 
 def test_settings_are_disabled_while_a_save_is_in_flight(page):
@@ -458,6 +409,7 @@ def test_settings_are_disabled_while_a_save_is_in_flight(page):
     page.goto(f"{URL}/#/argus/{fid}/3")
     held = []  # the save stays in flight until continued
     page.route(f"**/api/argus/flows/{fid}", lambda route: held.append(route) if route.request.method == "PATCH" else route.continue_())
+    page.locator('details[aria-label="Settings"] > summary').click()
     speed = page.locator("#fs-batch")
     speed.select_option("batch")
     page.wait_for_function("() => document.querySelector('#fs-mode').disabled")  # AC-101

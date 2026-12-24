@@ -12,7 +12,7 @@ from arp.extraction.pipeline import create_extraction_run
 from arp.schemas.datapoints import DataPointSchema
 
 KEYS = {"parser": None, "search": None, "reranker": None, "rerank_candidates": None, "verifier_model": None,
-        "adjudicator_model": None}  # spec argus-profile-keys: unset means the app's setting
+        "adjudicator_model": None, "reading": None, "pages_per_field": None}  # spec argus-profile-keys: unset means the app's setting
 ALL = {"mode": "normal", "passages_per_field": 12, "batch_size": 0, "send_below_score": 0.6, "model": None, "ocr": "auto",
        "cost_limit_usd": 25, **KEYS}
 QUICK = {"mode": "cheap", "passages_per_field": 3, "batch_size": 2, "send_below_score": 0.6, "model": "m-1", "ocr": "always",
@@ -56,7 +56,7 @@ def test_a_viewer_cannot_write_but_can_read(client):  # AC-57
 
 @pytest.mark.parametrize("name,patch", [
     ("P", {"mode": "fast"}), ("P", {"passages_per_field": 0}), ("P", {"passages_per_field": 51}), ("P", {"batch_size": 21}),
-    ("P", {"batch_size": -1}), ("P", {"send_below_score": 1.5}), ("P", {"ocr": "maybe"}), ("P", {"cost_limit_usd": 0}),
+    ("P", {"batch_size": -1}), ("P", {"pages_per_field": 21}), ("P", {"pages_per_field": 0}), ("P", {"reading": "images"}), ("P", {"send_below_score": 1.5}), ("P", {"ocr": "maybe"}), ("P", {"cost_limit_usd": 0}),
     ("", {}), ("x" * 61, {}), ("a/b", {}),
 ])
 def test_out_of_range_settings_and_names_are_422(client, name, patch):  # AC-58
@@ -135,18 +135,25 @@ def test_a_changed_profile_is_labelled_changed(settings):  # AC-63
 
 
 def test_the_extractor_model_must_differ_from_the_verifier(client):
-    # normal quality verifies with gemini-4-argon (MODES): the same model as extractor shares its blind spots
-    r = client.post("/api/argus/profiles", json={"name": "Same", "settings": {**ALL, "model": "gemini-4-argon"}})
-    assert r.status_code == 422 and "gemini-4-argon" in r.text
+    # normal quality verifies with gemini-helium (MODES): the same model as extractor shares its blind spots
+    r = client.post("/api/argus/profiles", json={"name": "Same", "settings": {**ALL, "model": "gemini-helium"}})
+    assert r.status_code == 422 and "gemini-helium" in r.text
     assert client.post("/api/argus/profiles", json={"name": "Other", "settings": {**ALL, "model": "m-1"}}).status_code == 201
-    assert client.put("/api/argus/profiles/Other", json={"settings": {**ALL, "model": "gemini-4-argon"}}).status_code == 422
-    assert client.post("/api/argus/profiles", json={"name": "Max", "settings": {**ALL, "mode": "max", "model": "gemini-4-argon"}}).status_code == 201  # max verifies with another model
+    assert client.put("/api/argus/profiles/Other", json={"settings": {**ALL, "model": "gemini-helium"}}).status_code == 422
+    assert client.post("/api/argus/profiles", json={"name": "Max", "settings": {**ALL, "mode": "max", "model": "gemini-helium"}}).status_code == 201  # max verifies with another model
+
+
+def test_argon_counts_as_carbon_because_google_answers_it_with_carbon(client):
+    r = client.post("/api/argus/profiles", json={"name": "Old", "settings": {**ALL, "model": "gemini-4-argon", "verifier_model": "gemini-4-carbon"}})
+    assert r.status_code == 422 and "gemini-4-carbon" in r.text
+    r = client.post("/api/argus/profiles", json={"name": "Old", "settings": {**ALL, "model": "gemini-4-carbon", "verifier_model": "gemini-4-argon"}})
+    assert r.status_code == 422
 
 
 def test_an_override_that_makes_the_profile_invalid_is_refused(settings):
     import pytest as _pytest
 
     store = ProfileStore(settings.postgres_dsn)
-    store.create("Custom", ProfileSettings(**{**ALL, "model": "gemini-4-argon", "mode": "max"}))
+    store.create("Custom", ProfileSettings(**{**ALL, "model": "gemini-helium", "mode": "max"}))
     with _pytest.raises(ValueError, match="differ from the verifier"):
         resolve(store, "Custom", ProfileOverrides(mode="normal"))

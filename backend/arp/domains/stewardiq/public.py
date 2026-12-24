@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import arp.domains.stewardiq.overlay as overlay
+import arp.domains.stewardiq.project_meetings as project_meetings
 from arp.domains.stewardiq.case_studies import document as case_study_document
 from arp.domains.stewardiq.case_studies import files as case_study_files
 from arp.domains.stewardiq.case_studies.store import CaseStudies
@@ -10,13 +11,15 @@ from arp.domains.stewardiq.engagement_report import issue_lines
 from arp.domains.stewardiq.rbac import ApprovalRefused, check_approval, normalize_actor_id
 from arp.domains.stewardiq.reporting import layer_a, layer_b, runs
 from arp.domains.stewardiq.reporting.voice_demo import voice_demo_seed
+from arp.domains.stewardiq.rfp_case_studies import access as rfp_case_studies
+from arp.domains.stewardiq.rfp_figures import provider as rfp_figures
 from arp.domains.stewardiq.semantic import PostgresStewardshipSource
 from arp.domains.stewardiq.triage import AlreadyRatified, UnknownTriageItem
 from arp.domains.stewardiq.triage import queue as triage_queue
 from arp.domains.stewardiq.triage import ratify as triage_ratify
 from arp.domains.stewardiq.vote_funds import funds as vote_funds
 from arp.domains.stewardiq.vote_funds import unknown as unknown_vote_funds
-from arp.domains.stewardiq.vote_stats import VoteFilter
+from arp.domains.stewardiq.vote_stats import VoteFilter, both_sources_stored
 from arp.domains.stewardiq.vote_stats import lines as vote_lines
 from arp.domains.stewardiq.vote_stats import stats as vote_figures
 from arp.rfp.store import project_out, project_summaries, questions_of
@@ -43,6 +46,7 @@ __all__ = [
     "TriggerStore",
     "VoteFilter",
     "UnknownTriageItem",
+    "both_sources_stored",
     "case_study_document",
     "case_study_files",
     "check_approval",
@@ -51,9 +55,12 @@ __all__ = [
     "load_sample",
     "normalize_actor_id",
     "overlay",
+    "project_meetings",
     "project_out",
     "project_summaries",
     "questions_of",
+    "rfp_case_studies",
+    "rfp_figures",
     "start_fill",
     "layer_a",
     "layer_b",

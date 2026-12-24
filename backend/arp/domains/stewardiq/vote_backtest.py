@@ -15,9 +15,11 @@ from arp.db.session import transaction
 from arp.domains.stewardiq import vote_season
 from arp.domains.stewardiq.vote_report import _meeting_inputs
 from arp.domains.stewardiq.vote_shadow import NPX, _filed_votes
+from arp.domains.stewardiq.vote_stats import both_sources_stored
 from arp.domains.stewardiq.vote_store import NotFound, item_text, utc
 from arp.stewardship import voting_backtest, voting_rules
 from arp.stewardship.config_store import PolicyStore
+from arp.stewardship.npx_load import SOURCE as FILING_SOURCE
 
 MAX_CHANGES = 2000
 POLICY = "voting_guidelines"
@@ -49,16 +51,18 @@ def _direction(value: str) -> str:
 
 def evaluate_rows(s: Session, seasons: list[int], content: dict, baseline: dict | None, source: str, provider: str | None) -> list[dict]:
     """One row per item of the meetings whose UTC year is in `seasons`: the direction under `content` and under `baseline`.
-    Engagement escalation counts as false for both and the other engagement facts as missing: their past state is not stored."""
+    Engagement escalation counts as false for both and the other engagement facts as missing: their past state is not stored.
+    A search for missing facts is not used either."""
     year = extract("year", func.timezone("UTC", VoteMeetingModel.meeting_date))
-    meetings = s.scalars(select(VoteMeetingModel).where(year.in_(seasons)).order_by(VoteMeetingModel.meeting_id)).all()
+    ours = [VoteMeetingModel.source != FILING_SOURCE] if both_sources_stored(s) else []  # the filing is only compared with
+    meetings = s.scalars(select(VoteMeetingModel).where(year.in_(seasons), *ours).order_by(VoteMeetingModel.meeting_id)).all()
     ids = [m.meeting_id for m in meetings]
     votes = _filed_votes(s, ids, source if source == NPX else provider or NPX)
     provider_votes = _filed_votes(s, ids, provider) if provider else None
     rows = []
     for meeting in meetings:
         company, facts, context = _meeting_inputs(s, meeting.meeting_id)
-        context = replace(context, escalating=False, missed_commitments=None, months_without_progress=None)
+        context = replace(context, escalating=False, missed_commitments=None, months_without_progress=None, not_found=frozenset())
         items = list(s.scalars(select(VoteItemModel).where(VoteItemModel.meeting_id == meeting.meeting_id).order_by(VoteItemModel.item_id)))
         when = utc(meeting.meeting_date)
         for item in items:

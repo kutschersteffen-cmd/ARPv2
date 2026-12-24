@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 from datetime import date, datetime
+from types import SimpleNamespace
 
 import pytest
 from docx import Document
@@ -15,7 +16,7 @@ from sqlalchemy import select, update
 from typer.testing import CliRunner
 
 from arp.api.auth import Principal, authorize, current_user
-from arp.api.deps import get_run_store, settings_dep
+from arp.api.deps import get_portfolio_store, get_run_store, settings_dep
 from arp.api.main import app
 from arp.cli.db import db_app
 from arp.config import Settings
@@ -169,8 +170,8 @@ def test_the_old_report_is_unchanged_on_a_portfolio(client, pg):  # AC-77
 # --- voting season (AC-57, AC-58) ---
 
 
-def _vote(s, meeting: str, when: str, items: list[tuple[str, bool, str | None]]):
-    s.add(VoteMeetingModel(meeting_id=meeting, source="t", external_id=meeting, issuer_name="Vote Co", meeting_date=datetime.fromisoformat(when + "T09:00:00+00:00"), country="DE"))
+def _vote(s, meeting: str, when: str, items: list[tuple[str, bool, str | None]], source: str = "t"):
+    s.add(VoteMeetingModel(meeting_id=meeting, source=source, external_id=meeting, issuer_name="Vote Co", meeting_date=datetime.fromisoformat(when + "T09:00:00+00:00"), country="DE"))
     s.flush()
     for i, (number, against, rationale) in enumerate(items):
         s.add(VoteItemModel(item_id=f"{meeting}-{i}", source="t", external_id=f"{meeting}-{i}", meeting_id=meeting, item_number=number,
@@ -195,6 +196,16 @@ def test_voting_season_numbers(client, votes):  # AC-57, AC-58
     assert "Pay rose by 40 %" in text and "Old" not in text
     for fmt in ("pptx", "docx", "pdf"):
         assert "Pay rose by 40 %" in _text_of(fmt, _post(client, "voting-season", fmt, year=2026).content)
+
+
+def test_voting_season_leaves_out_the_filed_votes_of_the_index_fund(client, pg):
+    """The same meeting is stored twice, as our own vote and in the public filing; the votes page counts it once."""
+    with transaction(pg) as s:
+        _vote(s, "own", "2026-05-10", [("1", False, None), ("2", True, "Our reason")], source="vds")
+        _vote(s, "filed", "2026-05-10", [("1", False, None), ("2", False, None), ("3", True, "Their reason")], source="npx_urth")
+    text = _sheet_text(_post(client, "voting-season", "xlsx", year=2026))
+    assert "1 meeting in 2026 with 2 items." in text
+    assert "Our reason" in text and "Their reason" not in text
 
 
 # --- company (AC-59..AC-64, AC-76) ---
@@ -539,3 +550,27 @@ def test_a_report_with_a_wrong_number_is_not_released(client, issues, monkeypatc
     assert body["detail"] == "The report was not released: 1 figures do not match the data."
     assert [set(x) for x in body["misses"]] == [{"where", "text", "expected", "reason"}]
     assert body["misses"][0]["reason"] == "different" and "not released" in caplog.text
+
+
+# --- company-page slice 4: what the Overview says (AC-63, AC-73) ---
+
+@pytest.mark.parametrize("roles, sees_holdings", [(["holdings_reader"], True), ([], False)])
+def test_fact_sheet_names_the_rating_the_risks_and_the_holders(client, pg, alpha, monkeypatch, roles, sees_holdings):
+    from arp.api import company_overview_inputs as overview
+    from arp.db.company_view import HolderOut
+
+    monkeypatch.setattr(overview.transition.ratings, "by_company", lambda ref: [{"name": f"Transition of {ref}", "letter": "BB"}])
+    monkeypatch.setattr(overview.view, "risk_factors", lambda s, c: SimpleNamespace(risks=[SimpleNamespace(theme=t) for t in ("other", "supply_chain", "cyber")]))
+    monkeypatch.setattr(overview.view, "holders_of", lambda *a: [
+        HolderOut(holder_id=h, kind="portfolio", as_of_date="2026-12-01", weight_pct=w) for h, w in (("small", 1.0), ("large", 5.37))])
+    store = SimpleNamespace(list_portfolios=lambda: [SimpleNamespace(portfolio_id="large", name="Tech leaders")])
+    app.dependency_overrides[get_portfolio_store] = lambda: store
+    app.dependency_overrides[current_user] = lambda: Principal(user_id="a", name="a", role="analyst", roles=roles)
+    try:
+        text = _sheet_text(_post(client, "company", "xlsx", company=alpha))
+    finally:
+        app.dependency_overrides.pop(get_portfolio_store)
+    assert "Rating: Transition of isin_US0000000001" in text and "BB" in text and "Supply chain" in text and "Cyber security" in text and "Other" not in text and "AAA" in text
+    assert ("Held in" in text, "Tech leaders" in text) == (sees_holdings, sees_holdings)
+    if sees_holdings:
+        assert text.index("Tech leaders") < text.index("small")

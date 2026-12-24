@@ -12,7 +12,7 @@ from arp.domains.argus.projects.store import Conflict, Invalid, update_project
 from arp.presets.transition_plan import SCHEMA_ID as TRANSITION_PLAN_SCHEMA_ID
 from arp.presets.transition_plan_actions import SCHEMA_ID as TRANSITION_PLAN_ACTIONS_SCHEMA_ID
 from arp.schemas.datapoints import DataPointSchema, FieldDefinition, FieldStatus, SchemaRef
-from arp.schemas.rules import ComputedRule, FieldRule, ThresholdRule
+from arp.schemas.rules import with_new_ids
 
 RULEBOOK_SCHEMA_ID = "sch_transition_rulebook"  # arp.transition_barrier.register_mirror; not imported: that would make argus and transition a cycle
 
@@ -24,15 +24,14 @@ def field_prefix(project_id: str) -> str:
     return project_id.replace("-", "_") + "__"
 
 
-def _rename_rule(rule: FieldRule, new: Callable[[str], str]) -> FieldRule:
-    if isinstance(rule, ThresholdRule):
-        return rule.model_copy(update={"conditions": [c.model_copy(update={"field": new(c.field)}) for c in rule.conditions]})
-    if isinstance(rule, ComputedRule):
-        return rule.model_copy(update={"inputs": [new(i) for i in rule.inputs]})
-    return rule.model_copy(update={"field": new(rule.field)})
+def project_fields(project: Project) -> list[tuple[str | None, FieldDefinition]]:
+    """Every field of the project's schemas with the add-on it belongs to, None for the main schema."""
+    registry = SchemaRegistry(get_settings().postgres_dsn)
+    refs = [(None, project.schema_ref), *((a.addon_id, a.schema_ref) for a in project.addons)]
+    return [(addon_id, f) for addon_id, ref in refs if ref for f in registry.get(ref.schema_id, ref.version).fields]
 
 
-def _copy_field(f: FieldDefinition, new: Callable[[str], str]) -> FieldDefinition:
+def copy_field(f: FieldDefinition, new: Callable[[str], str]) -> FieldDefinition:
     c = f.check_config
     check = c.model_copy(update={
         "part_of": new(c.part_of) if c.part_of else None, "sum_of": [new(i) for i in c.sum_of],
@@ -43,7 +42,8 @@ def _copy_field(f: FieldDefinition, new: Callable[[str], str]) -> FieldDefinitio
     computed = f.computed_from.model_copy(update={"inputs": [new(i) for i in f.computed_from.inputs]}) if f.computed_from else None
     return f.model_copy(deep=True, update={
         "field_id": new(f.field_id), "version": 1, "status": FieldStatus.DRAFT, "effective_from": None, "check_config": check,
-        "derived_rule": derived, "rules": [_rename_rule(r, new) for r in f.rules], "computed_from": computed,
+        "derived_rule": derived, "rules": [with_new_ids(r, new) for r in f.rules], "computed_from": computed,
+        "during_extraction": [f"le_of:{new(k.removeprefix('le_of:'))}" if k.startswith("le_of:") else k for k in f.during_extraction],
         "source_field_id": f.source_field_id or f.field_id,  # a copy of a copy keeps the id of the first schema
         "planned_field_id": new(f.planned_field_id) if f.planned_field_id else None})
 
@@ -62,7 +62,7 @@ def build_copy(project_id: str, project_name: str, source: DataPointSchema, *, a
 
     return source.model_copy(deep=True, update={
         "schema_id": f"{scope}__{source.schema_id}", "name": f"{project_name}: {label or source.name}", "version": 1,
-        "fields": [_copy_field(f, new) for f in source.fields],
+        "fields": [copy_field(f, new) for f in source.fields],
         "release_flag": False, "released_by": None, "released_at": None})
 
 

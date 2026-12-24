@@ -131,14 +131,15 @@ def test_review_a_number_or_count_word_before_the_value_is_not_its_unit(raw, uni
 
 _HASHES = {
     "sch_green_lowcarbon": "e76c5334598a47da", "sch_eu_taxonomy": "bb908f695b4dbe28", "transition_plan_indicators": "13f8e2366a74159f",
-    "sch_transition_capex": "5f441eece7bb070d", "sch_transition_plan_actions": "7c34b223174f3ed5",
+    "sch_transition_capex": "b7830ae22f66d557", "sch_transition_plan_actions": "7c34b223174f3ed5",
     "sch_transition_delivery_kpis": "aca4740cbbdff64e",
 }
 
 
 @pytest.mark.parametrize("preset_id", _HASHES)
 def test_ac25_the_existing_presets_keep_their_content(preset_id):
-    """The content of every field as dumped on fc1dde81: new keys stay out of a definition while unset."""
+    """The content of every field as dumped on fc1dde81 (sch_transition_capex: plus the search queries of two fields):
+    new keys stay out of a definition while unset."""
     fields = PRESETS[preset_id]().fields
     per_field = {
         f.field_id: hashlib.sha256(json.dumps(f.model_dump(mode="json", exclude={"status", "version", "effective_from"}), sort_keys=True).encode()).hexdigest()[:16]
@@ -151,5 +152,14 @@ def test_ac25_the_existing_presets_keep_their_content(preset_id):
     (300, "gCO2/kWh", "tCO2e/MWh", 0.3), (95, "gCO2/km", "tCO2e/km", 0.000095), (5000, "litres", "m3", 5), (3, "hectares", "m2", 30000),
 ])
 def test_unit_spellings_of_the_sector_reports(value, src, dst, want):
+    got = convert(value, src, dst)
+    assert got.value == pytest.approx(want) and got.reason is None
+
+
+@pytest.mark.parametrize("value, src, dst, want", [
+    (2, "megalitres", "m3", 2000), (5, "cubic metres", "m3", 5), (5, "thousand cubic metres", "m3", 5000), (5, "million cubic meters", "m3", 5_000_000),
+    (5, "metric tons", "t", 5), (5, "metric tonnes", "t", 5), (2, "acres", "m2", 8093.712), (5, "kilometres", "km", 5),
+])
+def test_unit_spellings_of_the_nature_reports(value, src, dst, want):
     got = convert(value, src, dst)
     assert got.value == pytest.approx(want) and got.reason is None

@@ -4,9 +4,11 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { typedApi, unwrap } from "../api/typedClient";
 import { Field } from "../components/DriverField";
 import { RdLabHead } from "../components/RdLabHead";
-import { KINDS, STAGES, driverHash, linksText } from "../lib/drivers";
+import { KINDS, STAGES, driverHash, linksText, stageText } from "../lib/drivers";
 import { errorDetail } from "../lib/themeLayers";
 import { useMe } from "../lib/reviewer";
+import { Icon } from "../components/Icon";
+import { LoadError } from "../components/LoadError";
 
 const EMPTY = "No drivers yet. Import a folder with arp drivers import.";
 
@@ -27,7 +29,7 @@ export function Drivers() {
   return (
     <div className="page scr-page drv-page">
       <RdLabHead title="Drivers" purpose="Laws, policies and technology steps that move themes, and the activities and companies they reach."
-        actions={canWrite && !creating ? <button type="button" onClick={() => setCreating(true)}>New driver</button> : undefined} />
+        actions={canWrite && !creating ? <button type="button" onClick={() => setCreating(true)}><Icon name="Add" />New driver</button> : undefined} />
       {creating ? <NewDriver onCancel={() => setCreating(false)} /> : (
         <>
           <div className="drv-bar">
@@ -40,12 +42,12 @@ export function Drivers() {
             <Field label="Stage">
               <select value={stage} onChange={(e) => setStage(e.target.value)}>
                 <option value="">All</option>
-                {STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
+                {STAGES.map((s) => <option key={s} value={s}>{stageText(s)}</option>)}
               </select>
             </Field>
           </div>
-          {list.isError && <p className="error-text" role="alert">The drivers could not be loaded: {errorDetail(list.error)}</p>}
-          {list.isPending && <p className="muted" role="status">Loading the drivers…</p>}
+          {list.isError && <LoadError what="The drivers" error={list.error} />}
+          {list.isPending && <p className="muted loading" role="status">Loading the drivers…</p>}
           {list.data?.length === 0 && <p className="help-text">{filtered ? "No drivers match these filters." : EMPTY}</p>}
           {list.data && list.data.length > 0 && (
             <div className="table-wrap">
@@ -57,7 +59,7 @@ export function Drivers() {
                       <td data-label="Title"><a href={driverHash(d.driver_id)}>{d.title}</a></td>
                       <td data-label="Kind">{d.kind}</td>
                       <td data-label="Jurisdiction">{d.jurisdiction}</td>
-                      <td data-label="Stage">{d.stage}</td>
+                      <td data-label="Stage">{stageText(d.stage)}</td>
                       <td data-label="Links">{linksText(d.links_approved, d.links_proposed)}</td>
                       <td data-label="Trend">{d.trend?.flag ?? "—"}</td>
                     </tr>
@@ -105,7 +107,7 @@ function NewDriver({ onCancel }: { onCancel: () => void }) {
       <Field wide label="Title"><input name="title" required maxLength={200} /></Field>
       <Field wide label="Summary"><textarea name="summary" rows={2} /></Field>
       <Field label="Jurisdiction"><input name="jurisdiction" required placeholder="EU, DE, US or global" /></Field>
-      <Field label="Stage"><select name="stage" defaultValue="proposed">{STAGES.map((s) => <option key={s} value={s}>{s}</option>)}</select></Field>
+      <Field label="Stage"><select name="stage" defaultValue="proposed">{STAGES.map((s) => <option key={s} value={s}>{stageText(s)}</option>)}</select></Field>
       <Field label="As of"><input name="stage_date" type="date" /></Field>
       <Field wide label="Source URL"><input name="url" type="url" required placeholder="https://" /></Field>
       <Field wide label="Quote"><textarea name="quote" required rows={2} /></Field>
@@ -113,7 +115,7 @@ function NewDriver({ onCancel }: { onCancel: () => void }) {
       <Field label="Search words"><input name="keywords" placeholder="comma separated" /></Field>
       {error && <p className="error-text drv-wide" role="alert">{error}</p>}
       <p className="drv-actions drv-wide">
-        <button type="submit" disabled={create.isPending}>Save driver</button>
+        <button type="submit" disabled={create.isPending} aria-busy={create.isPending}><Icon name="Save" />Save driver</button>
         <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
       </p>
     </form>

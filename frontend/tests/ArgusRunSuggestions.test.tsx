@@ -23,9 +23,9 @@ const review = (o: Partial<RunReviewSuggestions> = {}): RunReviewSuggestions => 
 });
 const RUN = { run_id: "R", run_type: "extraction", status: "completed", created_at: "2026-12-12T10:00:00Z", updated_at: "2026-12-12T10:05:00Z", params: { schema_name: "S" }, company_count: 2 };
 
-function setup(data: RunReviewSuggestions, role: "viewer" | "analyst" = "analyst") {
+function setup(data: RunReviewSuggestions, role: "viewer" | "analyst" = "analyst", run: object = RUN) {
   vi.spyOn(reviewer, "useMe").mockReturnValue({ user_id: "a", name: "Ana", role });
-  vi.spyOn(api, "listRuns").mockResolvedValue({ runs: [RUN] } as never);
+  vi.spyOn(api, "listRuns").mockResolvedValue({ runs: [run] } as never);
   const get = vi.spyOn(api, "getRunReviewSuggestions").mockResolvedValue(data);
   render(
     <QueryClientProvider client={createQueryClient()}>
@@ -38,6 +38,11 @@ beforeEach(() => { window.location.hash = ""; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("Run review page", () => {
+  it("says that it loads", async () => {
+    setup(review());
+    expect(screen.getAllByRole("status").some((s) => s.textContent === "Loading…")).toBe(true);
+  });
+
   it("AC-45: Create profile sends the action, notes `applied` and shows who applied it", async () => {
     setup(review());
     const send = vi.spyOn(api, "sendSuggestionAction").mockResolvedValue({});
@@ -47,7 +52,7 @@ describe("Run review page", () => {
     expect(send).toHaveBeenCalledWith(SETTINGS.action);
     expect(set).toHaveBeenCalledWith("R", "s1", "applied");
     expect(screen.queryByRole("button", { name: /Create profile|Dismiss/ })).toBeNull();
-    expect(screen.getByRole("link", { name: "Open Settings" }).getAttribute("href")).toBe("#/argus/settings"); // AC-55
+    expect(screen.getByText(/choose it as the settings template on Extraction Profile/)).toBeTruthy(); // AC-55: the settings screen is gone
   });
 
   it("AC-46: Dismiss notes `dismissed` and sends no action", async () => {
@@ -98,6 +103,13 @@ describe("Run review page", () => {
     await screen.findByText("No model cost recorded for this run.");
     expect(document.querySelector(".rs-bar")).toBeNull();
     expect(screen.getByRole("button", { name: "Suggest changes" })).toBeTruthy();
+  });
+
+  it("before a review there are no zeros: nothing was looked at yet, and the cost is the run's own", async () => {
+    setup(review({ status: "none", suggestions: [], looked_at: LOOKED.map((r) => ({ ...r, count: 0 })), cost_by_stage: COSTS.map((r) => ({ ...r, cost_usd: 0 })) }), "analyst", { ...RUN, estimated_cost_usd: 4.54 });
+    await screen.findByText("The run cost $4.54. It was not recorded by stage.");
+    expect(screen.queryByRole("heading", { name: "What I looked at" })).toBeNull();
+    expect(screen.queryByText(/\$0\.00/)).toBeNull();
   });
 
   it("AC-49: no suggestions says so and counts the dropped drafts", async () => {
