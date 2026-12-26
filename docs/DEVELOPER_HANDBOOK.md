@@ -23,8 +23,6 @@ ARP is our research platform: research at scale, every number traceable. It turn
 - **Versioned and dated.** Every value keeps the run, the schema version and the date it was read; the publication date of its source follows as the `known_at` date.
 - **Resumable at scale.** Every job can stop and pick up where it left off.
 
-**Decision dates:** ISS research USA on 15 July 2027 (after the shadow season), ESG data providers on 15 November 2027, ISS global after the 2028 season.
-
 **The full description** of the goal, the four projects, today’s functions and everything they depend on is in the part [Goal, functions and dependencies](#goal-functions-and-dependencies).
 
 **How the code is built** (layers, domains, how the parts are connected, the path of a value file by file, and where to start for a change) is in the part [Codebase](#codebase-structure-and-connections). Read it before your first change.
@@ -56,8 +54,8 @@ Each initiative is its own project workspace in Argus that runs on incrementally
 
 | Project | Idea | Universe and cadence | Required documents | Output | Spec |
 | --- | --- | --- | --- | --- | --- |
-| **Proxy USA** | Our own voting recommendation with a written rationale for every US agenda item, measured against ISS. Today the rules in the active guidelines give the direction for every kind of item they cover; an item without a rule result goes to a person | All US companies whose meetings we vote on; DEF 14A about 40 days before the meeting; shadow season April to June 2027 | DEF 14A and DEFA14A, 8-K (item 5.07, prior-year result), N-PX, 10-K for pay versus performance, meeting agenda from the voting platform | Direction plus rationale per item, comparison with ISS per item and per kind; basis for the decision on 15 Jul 2027 | `proxy-research-us`, 55 rows, 4 slices |
-| **ESG data** | ESG data per issuer from reported data, first in four blocks: transition plan; nature risk, impact and management; AI governance and risk management; business segments and revenues. Later our own sector models close gaps, flagged as “Estimate”, and values are aggregated per portfolio | All companies of the MSCI World, in two stages: the 500 largest with FY 2024 and 2025 by 31 March 2027, all others and FY 2026 by 30 June 2027 | 10-K, ESEF annual report, annual report without ESEF, sustainability report/ESRS, DEF 14A (board diversity), controversy sources. No CDP | ESG data per issuer and portfolio with evidence, feed with as-of date; fewer data gaps, lower data costs; provider decision 15 Nov 2027 | `esg-data-core`, 46 rows, 4 slices |
+| **Proxy USA** | Our own voting recommendation with a written rationale for every US agenda item, measured against ISS. Today the rules in the active guidelines give the direction for every kind of item they cover; an item without a rule result goes to a person | All US companies whose meetings we vote on; DEF 14A about 40 days before the meeting; shadow season April to June 2027 | DEF 14A and DEFA14A, 8-K (item 5.07, prior-year result), N-PX, 10-K for pay versus performance, meeting agenda from the voting platform | Direction plus rationale per item, comparison with ISS per item and per kind; basis for the provider decision | `proxy-research-us`, 55 rows, 4 slices |
+| **ESG data** | ESG data per issuer from reported data, first in four blocks: transition plan; nature risk, impact and management; AI governance and risk management; business segments and revenues. Later our own sector models close gaps, flagged as “Estimate”, and values are aggregated per portfolio | All companies of the MSCI World, in two stages: the 500 largest with FY 2024 and 2025 by 31 March 2027, all others and FY 2026 by 30 June 2027 | 10-K, ESEF annual report, annual report without ESEF, sustainability report/ESRS, DEF 14A (board diversity), controversy sources. No CDP | ESG data per issuer and portfolio with evidence, feed with as-of date; fewer data gaps, lower data costs | `esg-data-core`, 46 rows, 4 slices |
 | **Green Bonds** | Create labelled bonds under their issuers, read use of proceeds and impact from the framework, SPO, allocation and impact report, and assess each bond against the four ICMA pillars | First all bonds of one of our own green bond funds, later the labelled bonds in every portfolio; all reports since issuance. Master data and label come from our portfolio data, the prospectus only for gaps | Green bond framework, SPO, allocation report, impact report | Impact (t CO2e, MW) per bond and pro rata per portfolio, `GET /api/bonds/impact` with CSV, a section on the company page. Today bonds are picked from the holdings and values are stored per issuer | `green-bonds`, 49 rows, 4 slices |
 | **Themes** | A Theme Lab theme (graph and exposure verdicts per company) becomes an investable basket: screens, selection, weighting, capping, quarterly rebalancing, backtest without look-ahead, generated methodology page, CSV export for the PM or an index provider | Five themes, energy infrastructure and electrification first; now only exposure, basket and backtest from April 2027; annual and quarterly reports on a rolling basis; up to 10 years for the backtest | 10-K, 10-Q, ESEF, annual report without ESEF; also sustainability report and investor presentation. No earnings call transcripts | Product engine with preview, backtest with `known_at`, “Products” tab, methodology and export. The old v1 Index Builder is not ported | `theme-products`, 34 rows, 4 slices |
 
@@ -237,7 +235,7 @@ Note on the name: the spec slug `research-workbench` is already taken (app layou
 | --- | --- | --- | --- |
 | Schema Workbench trial runs | `arp/extraction/schema_trials.py`; API `…/trial-sample`, `…/trials`, `…/check-report`; UI Data Hub, Verify step | sample of 10 companies by sector, check report per field, release from the report | only per schema version; no comparison of two settings, no cost/time trade-off, no link to the document type |
 | Reference cases | `arp/extraction/reference_cases.py` | confirmed values (two reviewers agree, or added by an analyst) as a baseline | not analysed by error class |
-| Argus bench and profile test | `arp/argus_bench/` (CLI), `POST/GET /api/argus/profiles/{name}/test`, `ArgusProfileTest.tsx` | measures a settings profile: parse seconds per page, lost gold spans, retrieval recall, seconds per field, and with review labels also accuracy, auto-accept precision and model cost | cases from `tests/golden/retrieval/cases.json`, not from project documents; one profile per test, no candidate comparison |
+| Argus bench and profile test | `arp/argus_bench/` (CLI), `POST/GET /api/argus/profiles/{name}/test`, `arp/argus_bench/profile_test.py` | measures a settings profile: parse seconds per page, lost gold spans, retrieval recall, seconds per field, and with review labels also accuracy, auto-accept precision and model cost | cases from `tests/golden/retrieval/cases.json`, not from project documents; one profile per test, no candidate comparison |
 | Settings profiles | router `argus_profiles`, spec `argus-profile-keys` (PDF reader, search, reranker, models per profile) | named profiles with a default | bound to a profile instead of document type and schema; no approved, pinned version |
 | Provider benchmark | `arp/provider_benchmark/` | sorts differences into classes (ARP wrong, provider wrong, definition, period) and, for “ARP wrong”, into the stage (document, parsing, ranking, extraction, verification) | these error classes do not flow back into recipes; the natural starting point for the issue collector |
 | Model roles | `arp/extraction/model_roles.py` | roles with stage and independence rule | roles cannot yet be chosen per recipe |
@@ -343,9 +341,9 @@ In the corporate environment use the corporate launcher; the gateway URL lives o
 
 The project pages are built, so the four projects can start on the present foundation: define fields, read reference values by hand, prove the method on a small sample. In parallel comes the missing spec for the Engine, then the Engine itself. The plan below is a proposal and moves with the approvals.
 
-![Engine, projects and the US shadow season run until the ISS decision (Proposed timeline 2027 · phases and decision dates)](handbook/timeline-2027.png)
+![Engine, projects and the US shadow season (Proposed timeline 2027 · phases)](handbook/timeline-2027.png)
 
-Until mid-February we harden and build the Engine. After that the pilot in the corporate environment starts, and the ISS decision for the USA follows the shadow season.
+Until mid-February we harden and build the Engine. After that the pilot in the corporate environment starts.
 
 ### Proposed split
 
@@ -380,7 +378,7 @@ The rollout documents, most of them in German. Read them in this order when you 
 | Document | Date | What it covers |
 | --- | --- | --- |
 | Argus company-wide rollout plan | 20 Dec | Phases, workstreams H/E/P/0–4, 15 audit findings that block scaling (English) |
-| Plan: ESG data, proxy research, green bonds, themes | 19 Dec | Ambition, five streams, parity tests, decision dates |
+| Plan: ESG data, proxy research, green bonds, themes | 19 Dec | Ambition, five streams, parity tests |
 | Project workspaces on a shared document foundation | 20 Dec | Current code, target picture, variants, compute, slices S1–S7, screen mapping |
 | Document catalogue per Argus project | 20 Dec | 18 document types, type × project matrix, history, processing profiles |
 | Data needs and sources per project | 20 Dec | Whiteboard: data flow in 7 steps, source × project |
