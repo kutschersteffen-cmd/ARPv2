@@ -1,7 +1,7 @@
 /* Argus Glasbox v2 (#/argus/glasbox): hairline workbench Flow DAG + Matrix table + Engine Stream, Marine & Schneeweiß tokens only. */
 .gb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 0 0 18px; padding-bottom: 12px; border-bottom: 1px solid var(--arp-line); }
 .gb-run-pick { display: flex; align-items: center; gap: 8px; }
-.gb-run-pick select { height: 32px; padding: 0 10px; border: 1px solid var(--field-border); border-radius: var(--r-sm); background: var(--arp-ground); color: var(--arp-ink); font: inherit; }
+.gb-run-pick select { height: 32px; padding: 0 10px; border: 1px solid var(--field-border); border-radius: var(--r-sm); background: var(--field-fill); color: var(--arp-ink); font: inherit; }
 .gb-summary { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; }
 .ag-pd-main .gb-toolbar .chips { margin: 0; }
 .gb-actions button { margin: 0; }
@@ -10,7 +10,7 @@
 
 /* Flow DAG canvas: clean single-column top-down graph with hairline nodes and pulsing active border */
 /* Flow and Matrix take the same fixed height, so the log below stays put when the view, the filter or the run changes */
-.gb-flow-wrap, .gb-matrix-wrap { --rows: 10; height: calc(var(--rows) * 37px + 78px); }
+.gb-flow-wrap, .gb-matrix-wrap { --rows: 10; height: calc(var(--rows) * 37px + 86px); }
 .gb-flow-wrap { padding: 4px 12px 0; overflow-y: auto; }
 .gb-chain { display: flex; flex-direction: column; align-items: center; }
 .gb-step-wrap { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 520px; }
@@ -117,3 +117,16 @@
 .gb-chain[data-finished] .gb-node-count { margin-left: 0; white-space: nowrap; }
 .gb-chain[data-finished] :is(.gb-handle, .gb-edge) { display: none; }
 .gb-flow-wrap:has([data-finished]) { height: auto; }
+
+/* Progress, Overview (spec new-screens, slice 2): five steps with a bar each, then a row per company. */
+.gb-overview { display: grid; gap: 16px; }
+.gb-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.gb-steps li { display: grid; align-content: start; gap: 6px; min-width: 0; font-size: 13px; }
+.gb-steps .gb-wf-bar:not(.gb-wf-failed) { background: var(--arp-run); } /* a progress track takes the run colour (DESIGN.md) */
+.gb-steps strong { font-weight: 600; color: var(--arp-ink); }
+.gb-overview .list-search { margin: 0; }
+.gb-overview-table { --scroll-h: 480px; }
+@media (max-width: 760px) { .gb-steps { grid-template-columns: minmax(0, 1fr); gap: 10px; } }
+#main .gb-overview td.gb-st-running { color: var(--arp-run); }
+#main .gb-overview td.gb-st-done { color: var(--arp-green); }
+#main .gb-overview td.gb-st-failed { color: var(--arp-red); }

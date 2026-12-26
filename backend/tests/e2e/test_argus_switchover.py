@@ -168,8 +168,8 @@ def test_stored_runs_open_from_run_history_with_the_same_counts(page, old_runs):
             page.locator("aside.ctx-panel").get_by_role("link", name=re.compile(r"\d+ to review")).click()
             if run_type in ("extraction", "transition_plan"):  # their review is the Argus Review of that run (the old Needs you list is the Inbox now)
                 page.wait_for_url(f"**/#/argus/review/{run_id}")
-                expect(page.locator("span.rv-need")).to_have_text(f"{reviews} need you")
-                assert page.locator("main#main table tbody tr").count() == reviews, run_type
+                expect(page.locator("span.rv-need")).to_have_text(f"{reviews} {'value needs' if reviews == 1 else 'values need'} a decision")
+                assert page.locator("main#main table tbody tr.rv-row").count() == reviews, run_type  # a company heading row stands over its values
             else:
                 page.wait_for_url("**/#/inbox")
                 page.get_by_role("heading", name="Inbox", level=1).wait_for()  # the open context panel has its own h2 "Inbox"
@@ -203,6 +203,8 @@ def test_company_and_document_upload_only_on_step_1(page):  # AC-66 (Argus pages
         page.locator("main#main h1").first.wait_for()
         page.wait_for_load_state("networkidle")
         company_upload[route] = page.get_by_role("region", name="Add companies").count()
+        if route == f"argus/{fid}/1":  # the file input of the company upload shows once its way is chosen
+            page.locator(".stp-rail").get_by_role("button", name="Upload", exact=True).click()
         file_inputs[route] = page.locator("main input[type=file]").count()
     assert [r for r, n in company_upload.items() if n] == [f"argus/{fid}/1"]
     assert [r for r, n in file_inputs.items() if n] == [f"argus/{fid}/1"]  # step 1 holds the company upload and the document uploads

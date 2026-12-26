@@ -130,3 +130,31 @@ def test_release_from_an_old_address_and_a_change_makes_the_next_version(page): 
     page.get_by_text("v2 · draft").first.wait_for()
     stored = _stored(page, sid)
     assert (stored["version"], stored["release_flag"], stored["fields"][0]["name"]) == (2, False, "Halving target (edited)")
+
+
+def test_a_press_beside_a_window_keeps_the_focus_in_reach(page):  # shadcn-look AC-20, AC-21: jsdom moves no focus on a press
+    def beside():
+        page.mouse.click(5, 5)
+
+    _open(page)
+    page.get_by_role("cell", name="Green capex", exact=True).click()
+    _press(page, "Edit field")
+    unit = page.get_by_label("Unit", exact=True)
+    unit.fill("EUR m")
+    beside()
+    question = page.get_by_role("alertdialog")
+    question.wait_for()
+    beside()  # leaves the question open, and the keyboard in it
+    page.wait_for_function("() => document.activeElement.closest('[role=alertdialog]')")
+    _press(page, "Keep editing")
+    page.wait_for_function("() => document.activeElement.value === 'EUR m'")
+    beside()
+    _press(page, "Discard")
+    page.get_by_role("dialog").wait_for(state="hidden")
+
+
+def test_a_table_of_a_fixed_size_shows_its_rows_in_full(page):  # schema-workbench-a AC-1: five of them under the head
+    _open(page)
+    window = page.get_by_role("region", name="Schemas")
+    window.get_by_role("row").nth(1).wait_for()
+    assert window.evaluate("el => el.clientHeight - el.querySelector('thead').offsetHeight") == 5 * 37

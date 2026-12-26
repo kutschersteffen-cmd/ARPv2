@@ -8,6 +8,7 @@ import { CompaniesPage } from "../src/features/data_hub/companies/CompaniesPage"
 import { CompaniesListPane } from "../src/features/data_hub/companies/CompaniesListPane";
 import { bySector, filterRows, type CompanyRow } from "../src/features/data_hub/companies/companyRows";
 import AppRoot, { AppEntry } from "../src/App";
+import { typeAndPick } from "./pick";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const urlOf = (i: RequestInfo | URL) => (typeof i === "string" ? i : i instanceof URL ? i.toString() : i.url);
@@ -77,7 +78,29 @@ describe("the company list (AC-21..24)", () => {
     fireEvent.change(box, { target: { value: "RWE" } });
     await waitFor(() => expect(rowsOf()).toHaveLength(3), { timeout: 2000 });
     expect(listCalls().filter((c) => c.search.get("q") === "RWE")).toHaveLength(1);
+    expect(box.parentElement?.textContent).toMatch(/^[\d,]+ compan(y|ies)$/); // how many match, inside the field
     expect(listCalls().filter((c) => c.search.get("q") && c.search.get("q") !== "RWE")).toHaveLength(0);
+  });
+
+  it("with no company loaded it names the next step; a search without a hit says so", async () => {
+    listAnswer = () => page(0, 0, 0);
+    renderPage("/companies?scope=all");
+    expect(await screen.findByText("No companies loaded yet")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open Feeds" }).getAttribute("href")).toBe("#/feeds");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "xyz" } });
+    expect(screen.getByText("No company matches.")).toBeTruthy();
+    expect(screen.queryByText("No companies loaded yet")).toBeNull();
+  });
+
+  it("does not call the list empty while a cleared search without a hit is read again", async () => {
+    listAnswer = (q) => (q.get("q") ? page(0, 0, 0) : page(1, 3, 3));
+    renderPage("/companies?scope=all");
+    await screen.findByRole("table");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zzqq" } });
+    await screen.findByText("No company matches.");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+    expect(screen.queryByText("No companies loaded yet")).toBeNull();
+    await screen.findByRole("table");
   });
 
   it("AC-22: reaching the end of the table asks for the next 100 rows, once", async () => {
@@ -93,11 +116,23 @@ describe("the company list (AC-21..24)", () => {
     expect(listCalls().filter((c) => c.search.get("offset") === "100")).toHaveLength(1);
   });
 
+  it("sorts All companies on the server: A to Z, Z to A, then by revenue again", async () => { // shadcn-look AC-27 to AC-27c
+    renderPage("/companies?scope=all");
+    const head = await screen.findByRole("columnheader", { name: "Company" });
+    expect(head.getAttribute("aria-sort")).toBe("none");
+    const steps: [string | null, string | null, string][] = [["name", null, "ascending"], ["name", "true", "descending"], [null, null, "none"]];
+    for (const [sort, desc, state] of steps) {
+      fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Company" }));
+      expect(screen.getByRole("columnheader", { name: "Company" }).getAttribute("aria-sort")).toBe(state);
+      if (sort) await waitFor(() => expect([listCalls().at(-1)!.search.get("sort"), listCalls().at(-1)!.search.get("desc")]).toEqual([sort, desc]));
+    }
+  });
+
   it("AC-23: Filter by sector sends the letter, shows a chip, and × brings the 100 rows back", async () => {
     renderPage();
     await screen.findByRole("table");
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
-    fireEvent.click(screen.getByRole("radio", { name: "Electricity, gas, steam and air conditioning supply" }));
+    await typeAndPick(screen.getByLabelText("Sector"), "electr", "Electricity, gas, steam and air conditioning supply");
     await waitFor(() => expect(rowsOf()).toHaveLength(12));
     expect(listCalls().filter((c) => c.search.get("nace") === "D")).toHaveLength(1);
     expect(screen.getByText(/^Sector:/).textContent).toContain("Electricity");

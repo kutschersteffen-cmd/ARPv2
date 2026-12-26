@@ -1,3 +1,4 @@
+import { LineIcon } from "../LineIcon";
 import { Icon, PageIcon } from "../Icon";
 import { useQuery } from "@tanstack/react-query";
 import { flowStepOf } from "../../lib/argusFlow";
@@ -22,7 +23,6 @@ const ALL_EXTRACTIONS: [string, string][] = [
   ["#/argus/review", "Open reviews"],
   ["#/argus/runs", "Run history"],
   ["#/argus/desk", "Research Desk"],
-  ["#/argus/docs", "Documents"],
 ];
 
 /** The extraction page a run address stands for. */
@@ -70,7 +70,7 @@ export function ArgusMeridianLeftPane({ hash, flowId, inboxCount, extraction, on
 
   return (
     <aside className="wb-list ag-pd-left" aria-label="Argus View" onClick={(e) => (e.target as HTMLElement).closest("a") && onPick()}>
-      <h2>Argus View</h2>
+      <h2><LineIcon name="Argus View" size={16} />Argus View</h2>
       <nav aria-label="Argus View screens">
         <div className="ag-nav-group" role="group" aria-label="Extraction">
           <div className="ag-nav-label">

@@ -47,7 +47,7 @@ def test_argus_results_review(walk):
         w.go("#/argus/review")
         w.close_panel()
         state["before"] = int((re.search(r"Needs you · (\d+)", w.text()) or [0, 0])[1])
-        row = page.locator("main#main table tbody tr").nth(2)
+        row = page.locator("main#main table tbody tr.rv-row").nth(2)  # a company heading row stands over its values
         picked = _row(row)[:80]
         row.click()
         page.wait_for_timeout(2000)
@@ -349,6 +349,7 @@ def _prepare_extraction(w):
 
     @w.step("add one company with its ISIN from a file")
     def _():
+        page.locator(".stp-rail").get_by_role("button", name="Upload", exact=True).click()
         page.locator('.stp-rail input[type="file"]').set_input_files({"name": "rwe.csv", "mimeType": "text/csv", "buffer": b"name,isin\nRWE AG,DE0007037129\n"})
         table = page.get_by_role("table", name="Companies")
         table.get_by_text("RWE").first.wait_for(timeout=15_000)
@@ -444,9 +445,11 @@ def _start_and_finish_run(w):
         assert row.count(), "the run is not listed"
         return _row(row)
 
-    @w.step("Glasbox of the run: 1/1 on every stage", fresh=True)
+    @w.step("Glasbox of the run: every step done for every company", fresh=True)
     def _():
         w.go(f"#/argus/glasbox/{state['run']}")
-        stages = re.findall(r"0\d [A-Z][a-z]+ \d+/\d+ done", w.text())
-        assert stages and all(re.search(r"(\d+)/\1 done", s) for s in stages), f"stages: {stages}"
+        steps = page.get_by_role("list", name="Steps").get_by_role("listitem")
+        steps.first.wait_for()
+        stages = [" ".join(s.split()) for s in steps.all_inner_texts()]  # "Load 1 of 1 company"
+        assert stages and all(re.search(r"(\d+) of \1 compan", s) for s in stages), f"steps: {stages}"
         return ", ".join(stages)

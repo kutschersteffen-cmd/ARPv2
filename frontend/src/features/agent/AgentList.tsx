@@ -1,3 +1,4 @@
+import { LineIcon } from "../../components/LineIcon";
 import { Icon, PageIcon } from "../../components/Icon";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
@@ -42,7 +43,7 @@ export function AgentList({ hash, search, chat, onPick }: { hash: string; search
 
   return (
     <aside className="wb-list ag-list" aria-label="Agent ARP" onClick={(e) => (e.target as HTMLElement).closest("a") && onPick()}>
-      <h2>Agent ARP</h2>
+      <h2><LineIcon name="Agent ARP" size={16} />Agent ARP</h2>
       {chat.canAsk && <a className="button-link secondary ag-new" href="#/agent" onClick={() => { chat.newChat(); chat.setDraft(""); }}><Icon name="Add" />New chat</a>}
       {failed && <p className="error-text wb-note" role="alert">Some chats could not be loaded. Reload the page to try again.</p>}
       <h3>Waiting for you</h3>
@@ -74,6 +75,7 @@ export function AgentList({ hash, search, chat, onPick }: { hash: string; search
         {link("#/agent?mode=presentation", "Presentations", selected === null && page === "Present")}
         {link("#/agent?mode=rfp", "RFP answers", selected === null && page === "rfp" && ![...waiting.map((w) => w.href), ...rows.map(hrefOf)].includes(current ?? ""))}
         {link("#/reports", "Standard reports", tab === "reports")}
+        {link("#/backgroundAgents", "Background agents", tab === "backgroundAgents" || page === "agents")}
       </ul>
     </aside>
   );
