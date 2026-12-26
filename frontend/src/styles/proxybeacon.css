@@ -1,0 +1,111 @@
+/* ProxyBeacon (spec stewardiq-stewardos, slice 3). Colours only through the --arp-* tokens; amber only where a person must act. */
+.pb-bar2 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
+.pb-amber { color: var(--arp-amber); }
+.pb-dot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: var(--arp-ink); vertical-align: middle; }
+.pb-amber .pb-dot { background: var(--arp-amber); }
+.pb-meetings { list-style: none; margin: 0; padding: 0; }
+.pb-meetings li + li { border-top: 1px solid var(--arp-line); }
+.pb-key { font-family: var(--font-mono); font-size: 12px; }
+.pb-buttons { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+.pb-bar2 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--arp-ink2); }
+
+/* Slice 4: key figures, Policy and backtest, What-If. No card frames; amber only where a person must act. */
+.pb-kpis { display: flex; flex-wrap: wrap; gap: 8px 40px; margin: 0 0 16px; }
+.pb-kpis div { min-width: 0; }
+.pb-kpis dt { font-size: 26px; font-weight: 600; line-height: 1.2; color: var(--arp-ink); }
+.pb-kpis dt.pb-amber { color: var(--arp-amber); }
+.pb-kpis dd { margin: 0; font-size: 13px; color: var(--arp-ink2); max-width: 280px; }
+.pb-policy h2, .pb-whatif h2 { margin: 18px 0 8px; font-size: 16px; font-weight: 600; }
+.pb-policy h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 500; color: var(--arp-ink3); text-transform: capitalize; }
+.pb-positions { width: 100%; border-collapse: collapse; font-size: 14px; }
+.pb-positions th { padding: 4px 8px; text-align: left; font-weight: 400; color: var(--arp-ink3); border-bottom: 1px solid var(--arp-line); background: none; }
+.pb-positions td { padding: 8px; vertical-align: baseline; border-bottom: 1px solid var(--arp-line); background: none; overflow-wrap: break-word; }
+.scr-page.st-meridian table.pb-positions td { font-size: 14px; vertical-align: baseline; }
+.pb-positions tr[data-row] { cursor: pointer; }
+.pb-positions tr[aria-selected="true"] td { font-weight: 500; }
+.pb-positions tr[aria-selected="true"] td { background: var(--arp-sel); }
+.pb-page .pb-positions button.pb-item { display: inline; height: auto; min-height: 0; margin: 0; padding: 0; text-align: left; background: transparent; color: inherit; border: 0; font: inherit; }
+.pb-position p { margin: 2px 0; overflow-wrap: anywhere; }
+.pb-checked { display: inline-flex; align-items: center; gap: 6px; color: var(--arp-green); font-size: 13px; white-space: nowrap; }
+.pb-paramform { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+.pb-paramform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--arp-ink2); }
+.pb-paramform .pb-check-field { flex-direction: row; align-items: center; }
+.pb-changes, .pb-versions { list-style: none; margin: 0; padding: 0; }
+.pb-changes li, .pb-versions li { padding: 4px 0; overflow-wrap: anywhere; }
+.pb-versions li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.pb-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+.pb-table th { text-align: left; font-weight: 400; color: var(--arp-ink3); }
+.pb-table td, .pb-table th { padding: 4px 8px 4px 0; vertical-align: top; overflow-wrap: anywhere; }
+.pb-whatif .table-wrap { max-height: 360px; overflow: auto; }
+.pb-table button { white-space: nowrap; height: auto; min-height: 32px; }
+.pb-classform { display: flex; flex-direction: column; gap: 8px; max-width: 420px; padding: 6px 0 10px; }
+.pb-classform select, .pb-classform textarea { width: 100%; }
+.pb-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--arp-ink2); }
+.pb-classform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--arp-ink2); }
+.pb-whatif { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (min-width: 1280px) { .pb-whatif { grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); } } /* narrower screens stack the limits over the table, so the table keeps its width */
+.pb-whatif-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.pb-whatif-head p { margin: 0; }
+.pb-slider > span { display: flex; flex-direction: column; gap: 2px; }
+.pb-slider > span > small { font-size: 12px; }
+.pb-slider .pb-value { text-align: right; font-weight: 500; }
+.pb-slider .pb-value[data-moved] { color: var(--arp-run); }
+.pb-slider { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, 170px) 36px; align-items: center; gap: 12px; margin: 0; padding: 10px 0; border-bottom: 1px solid var(--arp-line); font-size: 14px; }
+.pb-slider input[type="range"] { width: 100%; }
+.pb-table th { overflow-wrap: normal; }
+@media (max-width: 699px) { .pb-table:not(.phone-rows) { table-layout: auto; min-width: 560px; } }
+
+/* Slice 5: client mandates and split voting. */
+.pb-pending { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.pb-split { margin-top: 12px; }
+
+/* Voting Analytics & Studio (spec stewardiq-voting-studio). */
+@media (prefers-reduced-motion: reduce) {
+  .pb-argus *, .pb-argus *::before, .pb-argus *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* Rules view (voting-rules-engine slice 2) */
+.pb-tablewrap { overflow-x: auto; max-width: 100%; }
+.pb-positions th.pb-cat { padding-top: 14px; font-size: 12px; text-transform: capitalize; letter-spacing: 0; }
+.pb-ruleform fieldset { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.pb-ruleform .pb-checks { border: 1px solid var(--arp-line); padding: 6px 8px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.pb-ruleform .pb-checks legend { font-size: 13px; color: var(--arp-ink2); padding: 0 4px; }
+.pb-ruleform .pb-check-field { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.pb-ruleform textarea { min-height: 64px; width: 100%; }
+.pb-ruleform input, .pb-ruleform select { max-width: 100%; }
+.pb-cond-group { display: flex; flex-direction: column; gap: 8px; border-left: 1px solid var(--arp-line); padding-left: 10px; }
+.pb-cond-nested { margin-left: 8px; }
+.pb-cond-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pb-cond-row input[type="number"], .pb-cond-row input[type="text"] { width: 96px; }
+.pb-json { overflow-x: auto; font-size: 12px; margin: 0; }
+.pb-tests { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pb-test { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pb-test input[aria-label="Test facts (JSON)"] { flex: 1 1 140px; min-width: 0; }
+.pb-test input[aria-invalid="true"] { border-color: var(--arp-amber, currentColor); }
+.pb-rules-table { min-width: 760px; }
+.pb-test { align-items: flex-start; }
+.pb-test input[aria-label="Test market"], .pb-test input[aria-label="Test sector"], .pb-test input[aria-label="Test roles"] { flex: 1 1 110px; min-width: 0; }
+.pb-backtest-table { min-width: 640px; }
+.pb-backtest-table th, .pb-backtest-table td { white-space: nowrap; }
+.pb-backtest-table td.pb-rules { white-space: normal; min-width: 14rem; }
+
+.pb-range { display: flex; align-items: center; gap: 10px; color: var(--arp-ink3); font: 12px var(--font-mono); }
+.pb-range input { flex: 1; min-width: 0; }
+/* The left pane lists the same page: the link is for screens without it. */
+@media (min-width: 760px) { body:has(.wb-list) a.st-ghost.pb-to-policy { display: none; } }
+
+/* Voting Policy Engine: the head above the tabs, and the search with the category chips over the positions. */
+.pb-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 12px; }
+.pb-force { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0; color: var(--arp-ink2); }
+.pb-ok { display: inline-flex; align-items: center; gap: 6px; color: var(--arp-green); }
+.pb-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.pb-find { flex: 0 1 260px; min-width: 200px; margin: 0; }
+.pb-cats { margin: 0; }
+.pb-cats button { text-transform: none; }
+.pb-count { margin-left: auto; }
+.pb-cat { display: block; color: var(--arp-ink3); font-size: 12px; }
+.pb-limits { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.pb-dir, .pb-dir .pb-amber { text-transform: capitalize; } /* the stored words for, against, refer read as words */

@@ -1,0 +1,328 @@
+"""Argus settings profiles: named sets of extraction settings (spec `argus-target-state`, slice 8).
+
+Profiles are global, keyed by name, and stored as JSON documents (`app_documents`). The store is empty until the
+first write; `Standard` (the `MODES["normal"]` values, so it changes nothing a run does today) is then the one profile
+and the default. A profile holds only settings that change a run; `run_params` turns one into what a run records."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
+
+from arp.config import Settings
+from arp.core.fixed_model import refuse_latest
+from arp.db.json_document_repo import JsonDocumentRepo
+from arp.extraction.steps import MODES, StepSettings
+from arp.retrieval.rerank import resolve_rerank_model
+
+Parser = Literal["docling", "hybrid", "text"]
+Reading = Literal["passages", "pages"]
+Search = Literal["words", "words_and_meaning"]
+Reranker = Literal["off", "cross-encoder", "minilm-en", "colbert"]
+ModelName = Annotated[str, StringConstraints(min_length=1, max_length=120)]
+
+NAMESPACE = "argus_profiles"
+DEFAULT_NAME = "Standard"
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60, pattern=r"^[^/\\]+$")]
+
+
+class ProfileSettings(BaseModel):
+    mode: Literal["cheap", "normal", "max"]
+    passages_per_field: int = Field(ge=1, le=50)
+    batch_size: int = Field(ge=0, le=20)
+    send_below_score: float = Field(ge=0, le=1)
+    model: str | None
+    ocr: Literal["auto", "always", "off"]
+    cost_limit_usd: float = Field(gt=0)
+    # Keys below: None means "the app's setting", so a profile stored without them stays valid (spec argus-profile-keys).
+    parser: Parser | None = None
+    reading: Reading | None = None
+    pages_per_field: int | None = Field(default=None, ge=1, le=20)
+    search: Search | None = None
+    reranker: Reranker | None = None
+    rerank_candidates: int | None = Field(default=None, ge=5, le=200)
+    verifier_model: ModelName | None = None
+    adjudicator_model: ModelName | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> ProfileSettings:
+        check_extractor(self)
+        check_search(self)
+        return self
+
+
+class ProfileOverrides(BaseModel):
+    """What step 3 changed for one run on top of its profile: any of the profile's settings."""
+
+    mode: Literal["cheap", "normal", "max"] | None = None
+    passages_per_field: int | None = Field(default=None, ge=1, le=50)
+    batch_size: int | None = Field(default=None, ge=0, le=20)
+    send_below_score: float | None = Field(default=None, ge=0, le=1)
+    model: str | None = None
+    ocr: Literal["auto", "always", "off"] | None = None
+    cost_limit_usd: float | None = Field(default=None, gt=0)
+    parser: Parser | None = None
+    reading: Reading | None = None
+    pages_per_field: int | None = Field(default=None, ge=1, le=20)
+    search: Search | None = None
+    reranker: Reranker | None = None
+    rerank_candidates: int | None = Field(default=None, ge=5, le=200)
+    verifier_model: ModelName | None = None
+    adjudicator_model: ModelName | None = None
+
+
+class ProjectParams(BaseModel):
+    """The Argus project a run belongs to (spec argus-projects), as the project was when the run started."""
+
+    project_id: str
+    project_rev: int | None = None
+    project_review: dict | None = None
+    project_addon: str | None = None
+    workbench_id: str | None = None
+    variant: str | None = None
+    document_kinds: list[str] | None = Field(default=None, description="The only document types the run reads; None reads all.")
+
+
+class RunParams(BaseModel):
+    """What a run's manifest records about its profile (`run_params`); only a flow's start sets it."""
+
+    settings: dict
+    settings_profile: str
+    cost_limit_usd: float = Field(gt=0)
+    project: ProjectParams | None = None
+
+    def manifest_params(self) -> dict:
+        """The manifest's `params`: the three keys, then the project's keys flattened, each left out when null."""
+        out = self.model_dump(exclude={"project"})
+        if self.project:
+            out |= self.project.model_dump(exclude_none=True)
+        return out
+
+
+class Profile(BaseModel):
+    name: str
+    default: bool = False
+    settings: ProfileSettings
+
+
+def check_models(s: ProfileSettings | ProfileOverrides) -> ProfileSettings | ProfileOverrides:
+    """Every model the settings name is a fixed version."""
+    refuse_latest((s.model, s.verifier_model, s.adjudicator_model))
+    return s
+
+
+# Only for what a person saves now: ProfileSettings itself still loads a profile stored before the rule.
+NewSettings = Annotated[ProfileSettings, AfterValidator(check_models)]
+
+
+class ProfileCreate(BaseModel):
+    name: Name
+    settings: NewSettings
+
+
+class ProfileUpdate(BaseModel):
+    settings: NewSettings
+
+
+class AppSettings(BaseModel):
+    """What a run uses for each key a profile leaves empty."""
+
+    parser: Parser
+    search: Search
+    reranker: Reranker
+    rerank_candidates: int
+    model: str
+    verifier_model: str
+    adjudicator_model: str
+    reading: Reading
+    pages_per_field: int
+
+
+class ProfileList(BaseModel):
+    profiles: list[Profile]
+
+
+def app_settings(settings: Settings, mode: str) -> AppSettings:
+    """The app's own values under a mode, in the words of a profile."""
+    s = MODES[mode].apply(settings)
+    reranks = s.evidence_profile == "rerank" or (s.rerank_enabled and s.evidence_profile == "lean")
+    return AppSettings(
+        parser=s.pdf_parser, search="words" if s.evidence_profile == "fulltext" else "words_and_meaning",
+        reranker=resolve_rerank_model(s.rerank_model) if reranks else "off", rerank_candidates=s.evidence_rerank_top,
+        model=s.llm_model, verifier_model=s.llm_verifier_model, adjudicator_model=s.adjudicator_model or s.llm_verifier_model,
+        reading=s.evidence_reading, pages_per_field=s.evidence_max_pages)
+
+
+class ProfileTemplate(BaseModel):
+    name: str
+    settings: ProfileSettings
+
+
+class TemplateList(BaseModel):
+    templates: list[ProfileTemplate]
+
+
+_ANSWERED_BY = {"gemini-4-argon": "gemini-4-carbon"}  # Google sends calls for the first model to the second
+
+
+def _answering(model: str) -> str:
+    return _ANSWERED_BY.get(model, model)
+
+
+def check_extractor(s: ProfileSettings) -> None:
+    """The extractor and the verifier must be different models, so they do not share blind spots (see MODES)."""
+    verifier = MODES[s.mode].llm_verifier_model
+    if s.verifier_model:
+        if _answering(s.model or MODES[s.mode].llm_model) == _answering(s.verifier_model):
+            raise ValueError(f"The extractor model must differ from the verifier model ({s.verifier_model}).")
+    elif s.model and _answering(s.model) == _answering(verifier):
+        raise ValueError(f"The extractor model must differ from the verifier model of {s.mode} quality ({verifier}).")
+
+
+def check_search(s: ProfileSettings) -> None:
+    """A reranker re-scores what search by meaning found, so it needs that search."""
+    if s.search == "words" and s.reranker not in (None, "off"):
+        raise ValueError("The reranker needs search by words and meaning.")
+
+
+def standard_settings() -> ProfileSettings:
+    n = MODES["normal"]
+    return ProfileSettings(
+        mode="normal", passages_per_field=n.evidence_max_chunks, batch_size=n.extraction_group_size,
+        send_below_score=n.confidence_review_threshold, model=None, ocr="auto", cost_limit_usd=25)
+
+
+def templates() -> TemplateList:
+    """Starting points for a new profile for a CPU machine and for a GPU one. Not stored: the page copies one."""
+    base = standard_settings()
+    return TemplateList(templates=[
+        ProfileTemplate(name="Fast (CPU)", settings=base.model_copy(update={
+            "parser": "hybrid", "search": "words_and_meaning", "reranker": "off"})),
+        ProfileTemplate(name="Accurate (GPU)", settings=base.model_copy(update={
+            "parser": "docling", "search": "words_and_meaning", "reranker": "cross-encoder", "rerank_candidates": 40})),
+    ])
+
+
+def standard() -> Profile:
+    return Profile(name=DEFAULT_NAME, default=True, settings=standard_settings())
+
+
+class ProfileExists(Exception):
+    pass
+
+
+class ProfileMissing(Exception):
+    pass
+
+
+class DefaultProfile(Exception):
+    """The default profile cannot be deleted."""
+
+
+class ProfileStore:
+    def __init__(self, dsn: str) -> None:
+        self._repo = JsonDocumentRepo(dsn, NAMESPACE)
+
+    def list(self) -> list[Profile]:
+        items = self._repo.list_items()
+        if not items:
+            return [standard()]
+        return [Profile(name=name, **doc) for name, doc in items]
+
+    def get(self, name: str) -> Profile | None:
+        return next((p for p in self.list() if p.name == name), None)
+
+    def default(self) -> Profile:
+        profiles = self.list()
+        return next((p for p in profiles if p.default), profiles[0])
+
+    def _seed(self) -> None:
+        """The first write keeps `Standard` as a real profile next to the new one."""
+        if not self._repo.list_keys():
+            self._repo.put_if_absent(DEFAULT_NAME, standard().model_dump(exclude={"name"}))
+
+    def create(self, name: str, settings: ProfileSettings) -> Profile:
+        self._seed()
+        if not self._repo.put_if_absent(name, {"default": False, "settings": settings.model_dump()}):
+            raise ProfileExists(name)
+        return Profile(name=name, settings=settings)
+
+    def update(self, name: str, settings: ProfileSettings) -> Profile:
+        self._seed()
+
+        def change(cur: dict | None) -> dict:
+            if cur is None:
+                raise ProfileMissing(name)
+            return {**cur, "settings": settings.model_dump()}
+
+        return Profile(name=name, **self._repo.update(name, change))
+
+    def make_default(self, name: str) -> None:
+        self._seed()
+        if not self._repo.exists(name):
+            raise ProfileMissing(name)
+        for key, doc in self._repo.list_items():
+            if doc.get("default") != (key == name):
+                self._repo.put(key, {**doc, "default": key == name})
+
+    def delete(self, name: str) -> None:
+        self._seed()
+        current = self._repo.get(name)
+        if current is None:
+            raise ProfileMissing(name)
+        if current.get("default"):
+            raise DefaultProfile(name)
+        self._repo.delete(name)
+
+
+def effective(profile: ProfileSettings, overrides: ProfileOverrides) -> ProfileSettings:
+    """The profile with this run's overrides on top (an override left empty changes nothing)."""
+    return profile.model_copy(update=overrides.model_dump(exclude_none=True))
+
+
+def changed(profile: ProfileSettings, overrides: ProfileOverrides) -> bool:
+    return effective(profile, overrides) != profile
+
+
+def resolve(store: ProfileStore, name: str, overrides: ProfileOverrides) -> tuple[ProfileSettings, str]:
+    """The settings a run uses and the label it records: `Quick`, or `Quick (changed)` when step 3 changed something."""
+    profile = store.get(name)
+    if profile is None:
+        raise ProfileMissing(name)
+    used = effective(profile.settings, overrides)
+    check_models(used)
+    check_extractor(used)  # an override (a quality, a model) can make a valid profile invalid
+    check_search(used)
+    return used, f"{name} (changed)" if changed(profile.settings, overrides) else name
+
+
+def step_overrides(s: ProfileSettings) -> StepSettings:
+    """The step settings the profile sets on top of the mode preset (`model` null and `ocr` auto set nothing)."""
+    body: dict = {"evidence_max_chunks": s.passages_per_field, "extraction_group_size": s.batch_size,
+                  "confidence_review_threshold": s.send_below_score}
+    if s.model:
+        body["llm_model"] = s.model
+    if s.ocr != "auto":
+        body["vision_fallback_enabled"] = s.ocr == "always"
+    return StepSettings(**body, **_key_overrides(s))
+
+
+def _key_overrides(s: ProfileSettings) -> dict:
+    """The step settings the optional keys set; a key left None sets nothing."""
+    body: dict = {"pdf_parser": s.parser, "evidence_rerank_top": s.rerank_candidates,
+                  "evidence_reading": s.reading, "evidence_max_pages": s.pages_per_field,
+                  "llm_verifier_model": s.verifier_model, "adjudicator_model": s.adjudicator_model}
+    if s.reranker not in (None, "off"):
+        body |= {"evidence_profile": "rerank", "rerank_model": s.reranker}
+    elif s.reranker == "off":
+        body |= {"evidence_profile": "fulltext" if s.search == "words" else "lean", "rerank_enabled": False}
+    elif s.search:
+        body["evidence_profile"] = "fulltext" if s.search == "words" else "lean"
+    return {key: value for key, value in body.items() if value is not None}
+
+
+def run_params(s: ProfileSettings, label: str) -> dict:
+    """What the run's manifest records: the settings applied, the profile's name, and the two rules the run checks."""
+    return {"settings": {"mode": s.mode, **step_overrides(s).model_dump(exclude_none=True)},
+            "settings_profile": label, "cost_limit_usd": s.cost_limit_usd}

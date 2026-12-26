@@ -1,0 +1,86 @@
+"""Public facade for the Argus bounded context."""
+
+from __future__ import annotations
+
+from arp.argus.flows import FlowStore
+from arp.checks.modality import classify_modality
+from arp.config import get_settings
+from arp.db.fields import SchemaRegistry
+from arp.domains.argus.projects.datasets import all_datasets
+from arp.domains.argus.projects.model import Source as ProjectSource
+from arp.domains.argus.projects.model import ThemeRating
+from arp.domains.argus.projects.results import ProjectResults
+from arp.domains.argus.projects.results import results as _project_results
+from arp.domains.argus.projects.runs import refresh_or_run
+from arp.domains.argus.projects.store import ProjectError as ProjectError
+from arp.domains.argus.projects.store import get_project as _get_project
+from arp.domains.argus.projects.store import list_projects
+from arp.domains.argus.projects.themes import receive_theme as add_to_project
+from arp.extraction import pipeline as _extraction_pipeline
+from arp.extraction.extractor_agent import format_evidence
+from arp.extraction.field_graph import document_evidence, field_evidence, merge_evidence
+from arp.extraction.field_requests import request_fields
+from arp.ingestion.xbrl import XbrlFactSource
+from arp.job_runtime.review_queue import queue_for_review
+from arp.presets.registry import PRESETS
+from arp.review.decide import bulk_accept, decide
+from arp.walkthrough.view import build_walkthrough
+
+DOMAIN_NAME = "argus"
+
+
+def create_extraction_run(*args, **kwargs):
+    """Create a new extraction run via Argus's extraction pipeline."""
+    return _extraction_pipeline.create_extraction_run(*args, **kwargs)
+
+
+async def execute_extraction_run(*args, **kwargs):
+    """Execute an extraction run via Argus's extraction pipeline."""
+    return await _extraction_pipeline.execute_extraction_run(*args, **kwargs)
+
+
+def save_schema(schema):
+    """Save `schema` as a new registry version (the registry behind `/api/extraction/schemas`)."""
+    return SchemaRegistry(get_settings().postgres_dsn).save(schema)
+
+
+def release_schema(schema_id: str, version: int, released_by: str | None = None):
+    """Release one registry version of a schema."""
+    return SchemaRegistry(get_settings().postgres_dsn).release(schema_id, version, released_by=released_by)
+
+
+def project_results(project_id: str, run_store, flows, addon_id: str | None = None, sector: str | None = None) -> tuple[str, ProjectResults]:
+    """The project's name and the results table it shows (the main schema, or the add-on's). `ProjectError` (404) for an
+    unknown project or add-on."""
+    project = _get_project(project_id)
+    return project.name, _project_results(project, run_store, flows, addon_id, sector)
+
+
+__all__ = [
+    "DOMAIN_NAME",
+    "FlowStore",
+    "PRESETS",
+    "ProjectError",
+    "ProjectSource",
+    "ThemeRating",
+    "XbrlFactSource",
+    "add_to_project",
+    "all_datasets",
+    "build_walkthrough",
+    "bulk_accept",
+    "classify_modality",
+    "create_extraction_run",
+    "decide",
+    "execute_extraction_run",
+    "document_evidence",
+    "field_evidence",
+    "merge_evidence",
+    "request_fields",
+    "format_evidence",
+    "list_projects",
+    "project_results",
+    "queue_for_review",
+    "refresh_or_run",
+    "release_schema",
+    "save_schema",
+]

@@ -1,0 +1,79 @@
+/* Shared StewardIQ Meridian × Argus Flow foundation (locked 44px heads, flush 1px hairlines).
+ * Scoped strictly to .scr-page.st-meridian so non-StewardIQ pages are untouched.
+ * Colours flow exclusively through --arp-* tokens (Schneeweiß Light + Marine Dark). */
+
+/* ---------- 1. Shared StewardIQ Meridian Page Shell (.scr-page.st-meridian) ---------- */
+.scr-page.st-meridian :is(button, input, select, textarea, a.button-link) {
+  border-radius: var(--r-sm);
+}
+.scr-page.st-meridian :is(select, input[type="text"], input[type="search"]) {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  margin: 0;
+  font-size: var(--text-control);
+  border: 1px solid var(--field-border);
+  background: var(--field-fill);
+  color: var(--arp-ink);
+}
+
+/* Ghost toolbar actions */
+.scr-page.st-meridian :is(button.st-ghost, a.st-ghost) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--arp-ink2);
+  font-size: var(--text-control);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.scr-page.st-meridian :is(button.st-ghost, a.st-ghost):hover:not(:disabled) {
+  background: var(--arp-hover);
+  color: var(--arp-ink);
+}
+
+/* Meridian section headings & airy sticky tables */
+.scr-page.st-meridian h2 {
+  margin: 14px 0 8px;
+  font: 600 16px/1.3 var(--font-sans);
+  letter-spacing: normal;
+  color: var(--arp-ink);
+}
+.scr-page.st-meridian :is(table.data-table, table.st-table, table.rq-table, table.pb-rows, table.pb-positions, table.pb-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.scr-page.st-meridian :is(table.data-table, table.st-table, table.rq-table, table.pb-rows, table.pb-positions, table.pb-table) th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--arp-wash, var(--arp-band, var(--arp-ground)));
+  padding: 8px 12px;
+  border-top: 1px solid var(--arp-line);
+  border-bottom: 1px solid var(--arp-line);
+  text-align: left;
+  white-space: nowrap;
+}
+.scr-page.st-meridian :is(table.data-table, table.st-table, table.rq-table, table.pb-rows, table.pb-positions, table.pb-table) td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--arp-line);
+  vertical-align: middle;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scr-page.st-meridian * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+.wb-list .st-nav-log { width: 100%; height: 32px; margin: 0 0 12px; padding-block: 0; }

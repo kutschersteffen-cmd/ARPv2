@@ -1,0 +1,33 @@
+// Tech-look quick fixes F1-F13 (design review, 2026-11-29): the pure parts and the stylesheet's new rules.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dateText, when } from "../src/lib/runs.ts";
+import { docTypeLabel } from "../src/lib/argusFlow.ts";
+
+const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+
+test("F11: one date format", () => {
+  assert.equal(dateText(new Date(2026, 10, 29, 21, 59)), "29 Nov 2026");
+  assert.equal(when(new Date(2026, 10, 29, 9, 5).toISOString()), "29 Nov 2026, 09:05");
+  assert.equal(dateText("not a date"), "not a date");
+});
+
+test("F12: a 10-K code reads as an annual report, named for its SEC form", () => assert.equal(docTypeLabel("10-K"), "Annual report (SEC 10-K)"));
+
+test("F6: the panel border is lighter than the ground (graphite, 2026-11-30)", () => assert.match(css, /--panel-border: var\(--arp-cardEdge\);/));
+
+test("F7: a press moves the control 1px down, not under reduced motion", () => {
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{ :is\(button, a\.button-link\):active:not\(:disabled\) \{ translate: 0 1px; \} \}/);
+  assert.doesNotMatch(css, /scale: 0\.97/);
+});
+
+test("F2: no amber wash on a waiting Argus row", () => assert.doesNotMatch(css, /\.argus-row-await > \*/));
+
+test("F2/F13: the new status dots are square markers, as the design system says", () => {
+  for (const sel of [".review-controls .proposed-tag::before", ".status-dot::before"]) {
+    const i = css.indexOf(`${sel} {`);
+    assert.ok(i >= 0, sel);
+    assert.doesNotMatch(css.slice(i, css.indexOf("}", i)), /border-radius/);
+  }
+});

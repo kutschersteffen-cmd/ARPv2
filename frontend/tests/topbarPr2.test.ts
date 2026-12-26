@@ -1,0 +1,40 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+// App-wide top bar, PR 2 (docs/superpowers/specs/2026-11-15-app-wide-top-bar-design.md, AC-25..AC-31).
+const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+const rule = (sel: string) => {
+  const i = css.indexOf(`${sel} {`);
+  assert.ok(i >= 0, `${sel} rule missing`);
+  return css.slice(i, css.indexOf("}", i));
+};
+
+test("pr2_ac26_css", () => {
+  assert.doesNotMatch(css, /hub-dot/);
+});
+
+test("pr2_ac27_status_pill", () => {
+  const pill = rule(".status-pill");
+  assert.doesNotMatch(pill, /border:\s*(?!0|none)/);
+  assert.doesNotMatch(pill, /border-radius:\s*(?!0[;\s])/);
+  const sq = rule(".status-pill::before");
+  assert.match(sq, /width: 8px/);
+  assert.match(sq, /height: 8px/);
+  assert.match(sq, /background: currentColor/);
+  assert.match(rule(".status-running"), /color: var\(--run\)/);
+});
+
+test("pr2_design_md", () => {
+  const design = readFileSync(new URL("../../DESIGN.md", import.meta.url), "utf8");
+  assert.match(design, /\*\*Status pill:\*\* [^\n]*square[^\n]*word/);
+  assert.match(design, /Workspace overview header/);
+});
+
+// Final review: the square must say the same thing as the start page's Pixel marks.
+test("pr2_review_marks", () => {
+  const pending = rule(".status-pending::before");
+  assert.match(pending, /background: transparent/);
+  assert.match(pending, /inset 0 0 0 1px currentColor/); // idle: an outlined square
+  assert.match(rule(".status-stalled::before"), /dashed/); // the dashed frame survives as a dashed square
+});

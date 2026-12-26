@@ -1,0 +1,125 @@
+/* The Review screen (spec app-layout-linear, slice 8): the open values of a run in one table, the chosen one on the right.
+   Colours come from the --arp-* palette and the paper tokens only. */
+.rv { margin: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x)) 0; color: var(--arp-ink); }
+.rv { --bar-x: 0px; --bar-y: 0px; }
+.rv-what { display: flex; gap: 16px; min-width: 0; margin: 0; }
+.rv-need { flex: none; }
+.rv-what .scr-run { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* beside the panel and the buttons the run name gives way */
+.rv-need { color: var(--arp-amber); font: 13px var(--font-mono); }
+
+.rv-body { min-width: 0; }
+.rv-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; padding: 16px 24px 24px; }
+.rv-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.rv-tools .list-search { flex: 0 1 420px; margin: 0; }
+#main .rv-tools .list-search + .rv-last { height: auto; } /* scroll.css gives the element after a search the height of a list window */
+.ag-pd-main p.rv-refused { margin: 0; color: var(--arp-red); }
+.rv-tools .chips { min-width: 0; max-width: 100%; }
+:root:root:root .rv-tools .chips > button { height: auto; max-width: 100%; padding-block: 5px; white-space: normal; text-align: left; } /* a long reason wraps in its chip */
+.rv-last { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--arp-ink2); font-size: 13px; }
+
+/* The table scrolls sideways when narrow; its lines and rules come from .plain-table. */
+.rv-table { overflow-x: auto; }
+.rv-grid td { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+/* Three columns that always fit beside the panel: the year is never out of view. */
+.rv-grid { table-layout: fixed; }
+.rv-grid thead th:nth-child(2) { width: 34%; }
+.rv-grid thead th:nth-child(3) { width: 76px; }
+.rv-company { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.rv-grid :is(td, th) small { display: block; color: var(--arp-ink3); font: 400 13px/1.4 var(--font-sans); }
+/* One heading row per company, or per object of a list field, over its values. */
+.ag-pd-main .rv-grid .rv-group th { position: static; padding: 20px 12px 6px; border-top: 0; color: var(--arp-ink); font-weight: 600; }
+.rv-group th small { display: inline; margin-left: 6px; font-weight: 400; }
+.rv-first { display: flex; align-items: baseline; gap: 10px; }
+.rv-first input[type="checkbox"], .rv-tick { flex: none; width: 16px; height: 16px; margin: 0; align-self: center; }
+.rv-field-name { min-width: 0; }
+.rv-dim { color: var(--arp-ink3); }
+.rv-num { font-family: var(--font-mono); text-align: right; }
+.rv-short { white-space: nowrap; }
+.rv-empty { margin: 16px 8px; color: var(--arp-ink3); }
+.rv-error { margin: 0; color: var(--arp-red); }
+
+.rv-ask { display: grid; gap: 10px; margin: 0; padding: 12px 16px; border: 1px solid var(--arp-cardEdge); border-radius: var(--r-lg); background: var(--arp-card); box-shadow: none; }
+.rv-ask p { margin: 0; color: var(--arp-ink2); font-size: 14px; }
+.rv-ask .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rv-ask .row-actions button { height: 32px; margin: 0; padding: 0 10px; border: 1px solid var(--arp-ghostEdge); border-radius: var(--r-sm); background: var(--arp-ghost); color: var(--arp-ink); font-size: var(--text-control); cursor: pointer; }
+.rv-note { display: grid; gap: 4px; color: var(--arp-ink3); font: 13px var(--font-sans); }
+.rv-note textarea { width: 100%; box-sizing: border-box; margin: 0; padding: 6px 10px; border: 1px solid var(--arp-segLine); border-radius: var(--r-sm); background: var(--field-fill); color: var(--arp-ink); font: var(--text-control) var(--font-display); resize: vertical; field-sizing: content; max-height: 160px; }
+.rv-field { padding: 16px 20px; border: 1px solid var(--arp-cardEdge); border-radius: var(--r-lg); background: var(--arp-card); }
+.rv-field h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+.rv-field h3 span { margin-left: 8px; color: var(--arp-ink3); font: 400 12px var(--font-mono); }
+.rv-field dl { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 14px; }
+.rv-field dt { color: var(--arp-ink3); }
+.rv-field dd { margin: 0; color: var(--arp-ink2); }
+
+/* The panel head's controls and the tabs the chosen item fills (spec context-panel, slice 2). */
+.rv-checks { display: grid; gap: 16px; padding: 16px; }
+.rv-checks h3 { margin: 0 0 6px; color: var(--arp-ink3); font: 400 13px var(--font-display); }
+.rv-checks ul { margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.rv-checks li { padding: 3px 0; color: var(--arp-ink2); }
+.rv-checks .mono { margin: 0; font-size: 13px; }
+.rv-source { padding: 16px; }
+.ctx-body .rv-ask { margin: 16px 16px 0; }
+.rv-actions, .rv-override { display: flex; flex-wrap: wrap; gap: 8px; }
+.rv-actions button, .rv-override button, .rv-open { height: 32px; margin: 0; padding: 0 10px; border: 1px solid var(--arp-btn); border-radius: var(--r-sm); background: var(--arp-btn); color: var(--arp-onBtn); font-size: var(--text-control); cursor: pointer; }
+.rv-actions .rv-ghost, .rv-override .rv-ghost, .rv-open { border-color: var(--arp-ghostEdge); background: var(--arp-ghost); color: var(--arp-ink); }
+.rv-actions .rv-reject { color: var(--arp-red); }
+:is(.rv-actions, .rv-override) button:not(.rv-ghost, :disabled):hover { background: color-mix(in srgb, var(--arp-btn) 90%, black); }
+:is(.rv-actions, .rv-override) button.rv-ghost:hover:not(:disabled) { background: var(--arp-hover); }
+.rv-open { display: inline-flex; align-items: center; justify-self: start; text-decoration: none; }
+.rv-override input { flex: 1; min-width: 120px; height: 32px; margin: 0; padding: 0 10px; border: 1px solid var(--arp-segLine); border-radius: var(--r-sm); background: var(--field-fill); color: var(--arp-ink); font: var(--text-control) var(--font-mono); }
+.rv-unit { flex: 1 1 100%; color: var(--arp-ink2); font-size: 13px; }
+
+.rv-source { display: grid; gap: 10px; }
+.rv-source-bar { display: flex; align-items: center; gap: 8px; color: var(--arp-ink3); min-width: 0; font: 13px var(--font-mono); }
+.rv-source-bar a { flex: none; color: var(--arp-navy); font: 13px var(--font-sans); }
+.rv-source-zoom { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; white-space: nowrap; }
+.rv-source-doc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-source-bar button { width: 32px; height: 32px; margin: 0; padding: 0; border: 1px solid var(--arp-ghostEdge); border-radius: var(--r-sm); background: var(--arp-ghost); color: var(--arp-ink2); font-size: 15px; cursor: pointer; }
+.rv-source-bar button:hover:not(:disabled, [aria-pressed="true"]) { background: var(--arp-hover); }
+/* The view switch has words, not a glyph: wide enough for them, so Passage and Full PDF do not print over each other (F2-15). */
+
+.rv-page { position: relative; height: clamp(300px, 46vh, 560px); border: 1px solid var(--arp-cardEdge); overflow-y: auto; padding: 20px 24px; border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font-family: "Source Serif 4", Georgia, serif; line-height: 1.55; }
+.rv-page p { margin: 0; white-space: pre-wrap; }
+.rv-page .rv-empty { color: var(--ink); }
+.rv-mark { background: var(--paper-mark); color: inherit; }
+.rv-mark-value { font-weight: 700; outline: 2px solid var(--paper-mark-edge); outline-offset: 1px; }
+/* In the review frame: the excerpt takes the height that is left, the bar keeps two fixed rows (document, then view and zoom),
+   and the three decisions share one row, so nothing jumps while the panel is dragged from its narrowest to its widest. */
+.ctx-unit .rv-source { display: flex; flex: 1 0 auto; flex-direction: column; box-sizing: border-box; padding: 12px; }
+.ctx-unit .rv-page { flex: 1 0 220px; height: 0; min-height: 220px; padding: 12px 16px; }
+.ctx-unit .rv-page p { overflow-wrap: anywhere; }
+.ctx-unit .rv-checks { padding: 12px; }
+.ctx-foot .rv-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ctx-foot .rv-actions button { padding: 0 4px; }
+.ctx-foot .rv-note { margin-bottom: 10px; }
+.ctx-foot .rv-note textarea { min-height: 34px; }
+@container ctx-unit (max-width: 285px) { .rv-step-page, .rv-zoom-now { display: none; } }
+.ctx-foot .rv-override { margin-top: 10px; }
+.ctx-foot .rv-override label { flex: 1 1 100%; color: var(--arp-ink3); font-size: 13px; }
+.ctx-foot .rv-override input { flex: 1 1 100%; min-width: 0; }
+.ctx-foot .rv-override button { flex: 1; padding: 0 10px; }
+.ctx-unit .rv-field { padding: 0; border: 0; border-radius: 0; background: none; }
+.ctx-unit .source-pagebar { flex-wrap: nowrap; gap: 6px; margin: 0; }
+.ctx-unit .source-pagebar button { width: 26px; height: 26px; min-height: 0; margin: 0; padding: 0; }
+.ctx-unit .source-pagebar > span { white-space: nowrap; font-size: 13px; }
+.ctx-unit .argus-source-zoom { margin-left: auto; }
+@container ctx-unit (max-width: 400px) { .rv-field dl { grid-template-columns: minmax(0, 1fr); gap: 2px; } .rv-field dd { margin-bottom: 8px; } }
+.rv-passages-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.rv-passages .rv-passages-head h3 { margin: 0; }
+.rv-passages-head .rv-source-bar { white-space: nowrap; }
+.rv-passages h3 { margin: 0 0 6px; color: var(--arp-ink3); font: 400 13px var(--font-display); }
+.rv-passages ul { margin: 0; padding: 0; list-style: none; }
+.rv-passages li button { display: grid; grid-template-columns: 52px minmax(0, 1fr) 32px; gap: 12px; align-items: center; width: 100%; min-height: 36px; margin: 0; padding: 4px 6px; border: 0; border-radius: var(--r-sm); background: none; color: var(--arp-ink2); font: 13px var(--font-mono); text-align: left; cursor: pointer; }
+.rv-passages li button:hover { background: var(--arp-hover); }
+.rv-passages li button[aria-current="true"] { background: var(--arp-sel); color: var(--arp-ink); }
+.rv-passages li button > span:first-child { white-space: nowrap; }
+.rv-passage-quote { overflow: hidden; font-family: var(--font-display); text-overflow: ellipsis; white-space: nowrap; }
+
+/* Phone: the page head gives way to the phone bar. */
+@media (max-width: 640px) {
+  .rv-main { padding-inline: 16px; }
+  .ag-pd-main table.plain-table.rv-grid td { white-space: normal; overflow-wrap: anywhere; }
+  .ag-pd-main table.plain-table.rv-grid td.rv-num { overflow-wrap: break-word; } /* a number stays whole */
+  .rv-tools .list-search { flex: 1 0 100%; }
+  .rv-field dl { grid-template-columns: minmax(0, 1fr); }
+}

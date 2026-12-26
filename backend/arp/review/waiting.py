@@ -1,0 +1,21 @@
+"""One count of everything waiting on a person's decision, for the top bar's badge."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel
+
+from arp.core.auth import Principal
+from arp.db.runs import RunStore
+from arp.review.items import open_item_summary
+
+
+class WaitingCounts(BaseModel):
+    review: int
+    decisions: int
+    ballots: int
+    total: int
+
+
+def waiting_counts(run_store: RunStore, principal: Principal, pending_drafts: int = 0, ballots: int = 0) -> WaitingCounts:
+    review = open_item_summary(run_store, principal)["total"]
+    return WaitingCounts(review=review, decisions=pending_drafts, ballots=ballots, total=review + pending_drafts + ballots)

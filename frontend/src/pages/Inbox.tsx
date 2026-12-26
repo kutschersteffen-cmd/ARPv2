@@ -1,0 +1,217 @@
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+import { LoadFailed, RowsLoading } from "../components/inbox/States";
+import { Facts } from "../components/inbox/PartBody";
+import { useTaskPanel } from "../components/inbox/useTaskPanel";
+import { StepTabs } from "../components/StepTabs";
+import { announce } from "../lib/announce";
+import { detailOf } from "../lib/board";
+import { PANEL_DOCKED, PanelHideContext, PanelShowContext, useContextSelection, type PanelSelection } from "../lib/contextPanel";
+import { doneQuery, dueText, inboxQuery, isToday, openText, reopenPart, type DoneRow, type InboxTask, type TaskPart } from "../lib/inbox";
+import { plainKey } from "../lib/keys";
+import { useMe } from "../lib/reviewer";
+import { clock, dayMonth, when } from "../lib/runs";
+import { useNarrow } from "../lib/useNarrow";
+import { useListSearch } from "../lib/useListSearch";
+import "../styles/inbox.css";
+import { Icon } from "../components/Icon";
+import { taskIcon } from "../lib/icons";
+
+type Tab = "you" | "waiting" | "done";
+const NO_TASKS: InboxTask[] = [];
+const NO_ROWS: DoneRow[] = [];
+const NO_PARTS: TaskPart[] = [];
+const PART_STATUS = { open: "Open", waiting: "Waiting", done: "Decided" };
+
+const since = (iso: string | null | undefined) => (iso ? dayMonth(iso) : "");
+const whenDone = (iso: string) => (isToday(iso) ? clock(iso) : dayMonth(iso));
+const doneKey = (r: DoneRow) => `${r.task} ${r.key} ${r.at}`;
+
+/** The colour of a decision: green approved, blue changed by a person, grey for the rest. */
+const tone = (label: string) => (label === "Changed" ? "changed" : /^(Approved|Released|Adopted|Started again)/.test(label) ? "good" : "settled");
+
+type Row = { key: string; cells: ReactNode[] };
+/** One list of the Inbox: always the same columns and the same height, so nothing moves while someone types or decides. */
+function List({ name, columns, rows, chosen, onPick }: { name: string; columns: string[]; rows: Row[]; chosen: string | null; onPick: (key: string) => void }) {
+  return (
+    <div className="scroll-box scroll-page inbox-list" role="region" aria-label={name} tabIndex={0}>
+      <table className="inbox-table" data-list={name}>
+        <thead><tr>{columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} data-row={r.key} aria-selected={r.key === chosen} onClick={() => onPick(r.key)}>
+              {r.cells.map((c, i) => <td key={columns[i]}>{i === 0 ? <button type="button" className="inbox-pick">{c}</button> : c}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Nothing({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="inbox-nothing"><h2>{title}</h2>{children}</div>;
+}
+
+const named = (t: InboxTask) => <span className="ibx-task"><Icon name={taskIcon(t.id)} /><span><b>{t.title}</b><small>{t.about && <span>{t.about} · </span>}{t.why}</small></span></span>;
+
+/** A decision of the person, with the way back where there is one. */
+function useDonePanel(row: DoneRow | null, onGone: () => void): PanelSelection | null {
+  const me = useMe();
+  const [failed, setFailed] = useState<{ key: string; text: string } | null>(null);
+  const gone = useRef(onGone);
+  gone.current = onGone;
+  return useMemo(() => {
+    if (!row) return null;
+    const reopen = () => reopenPart(row.task, row.key, row.at).then(
+      () => { gone.current(); announce(`Open again: ${row.title}`); },
+      (err) => setFailed({ key: doneKey(row), text: detailOf(err) }),
+    );
+    const facts = [["Decision", row.label], ["Decided by", me?.name ?? ""], ["When", when(row.at)], ["Workspace", row.workspace]].map(([label, value]) => ({ label, value }));
+    return {
+      title: row.title, tabs: {}, actionsAtFoot: true, clearOnEscape: () => gone.current(),
+      panes: [{ id: "task", label: "Task", content: <div className="ibx-part"><Facts rows={facts} />{row.reason && <section><h4>Reason</h4><p>{row.reason}</p></section>}</div> }],
+      actions: (
+        <div className="ibx-foot">
+          {failed?.key === doneKey(row) && <p className="rv-error" role="alert">{failed.text}</p>}
+          {row.reopen && <div className="ibx-buttons"><button type="button" className="ibx-ghost" onClick={() => void reopen()}>Open again</button></div>}
+          <p className="ibx-note">{row.reopen ? "It goes back to “For you”." : row.note}</p>
+        </div>
+      ),
+    };
+  }, [row, me?.name, failed]);
+}
+
+/** `#/inbox`: what waits for the person, what they wait for, and what they decided. The tab and the chosen task live in the address
+ * (`?tab=`, `?task=`); a task is decided part by part in the panel. */
+export function Inbox({ search }: { search: string }) {
+  const q = new URLSearchParams(search);
+  const asked = q.get("tab");
+  const tab: Tab = asked === "waiting" || asked === "done" ? asked : "you";
+  const id = tab === "done" ? null : q.get("task");
+  const navigate = useNavigate();
+  const go = (to: Tab, task: string | null) => {
+    const next = new URLSearchParams();
+    if (to !== "you") next.set("tab", to);
+    if (task !== null) next.set("task", task);
+    navigate({ search: next.toString() }, { replace: true });
+  };
+
+  const inbox = useQuery(inboxQuery);
+  const done = useQuery({ ...doneQuery, enabled: tab === "done" });
+  const you = inbox.data?.you ?? NO_TASKS;
+  const others = inbox.data?.waiting ?? NO_TASKS;
+  const tasks = tab === "waiting" ? others : you;
+  const [listed, setListed] = useState<string | null>(null); // the task whose parts replace the list of tasks
+  const [picked, setPicked] = useState<string | null>(null); // the chosen row of Done
+  const asList = id !== null && listed === id;
+
+  const docked = useNarrow(PANEL_DOCKED);
+  const hidePanel = useContext(PanelHideContext);
+  const showParts = () => {
+    setListed(id);
+    if (!docked) hidePanel(); // it lies over the list that was asked for
+  };
+
+  const task = useTaskPanel({
+    id, waiting: tab === "waiting", row: tasks.find((t) => t.id === id), next: you.find((t) => t.id !== id), asList,
+    onList: showParts, onOpen: (to) => go("you", to), onClose: () => go(tab, null),
+  });
+  const doneRows = done.data?.rows ?? NO_ROWS;
+  const old = useDonePanel((tab === "done" && doneRows.find((r) => doneKey(r) === picked)) || null, () => setPicked(null));
+  useContextSelection(tab === "done" ? old : task.selection);
+
+  // The panel starts closed: a chosen row opens it, also when the address names the task (a row of Home).
+  const showPanel = useContext(PanelShowContext);
+  const showRef = useRef(showPanel);
+  showRef.current = showPanel;
+  useEffect(() => { if (id !== null) showRef.current(); }, [id]);
+
+  const [mostOpen, setMostOpen] = useState(false);
+  const ordered = useMemo(() => (mostOpen && tab === "you" ? [...tasks].sort((a, b) => b.open - a.open) : tasks), [tasks, mostOpen, tab]);
+  const order = tab === "you" && (
+    <span className="seg ibx-order" role="group" aria-label="Order">
+      <button type="button" aria-pressed={!mostOpen} onClick={() => setMostOpen(false)}>Newest</button>
+      <button type="button" aria-pressed={mostOpen} onClick={() => setMostOpen(true)}>Most open</button>
+    </span>
+  );
+  const mine = useListSearch(ordered, (t) => `${t.title} ${t.about} ${t.why} ${t.workspace} ${openText(t)} ${dueText(t.due)} ${since(t.since)} ${t.waits_for ?? ""}`, "Search the inbox", true, "Nothing found", order);
+  const parts = useListSearch(asList ? task.detail?.parts ?? NO_PARTS : NO_PARTS, (p) => `${p.cells.join(" ")} ${p.label ?? PART_STATUS[p.status]}`, "Search this list", true, "Nothing found");
+  const past = useListSearch(doneRows, (r) => `${r.title} ${r.workspace} ${r.label} ${r.reason} ${whenDone(r.at)}`, "Search your decisions", true, "Nothing found");
+
+  let list: { name: string; columns: string[]; rows: Row[]; search: ReactNode; chosen: string | null; pick: (key: string) => void };
+  if (asList) {
+    list = {
+      name: "Parts", columns: [...(task.detail?.columns ?? []), "Status"], search: parts.search, chosen: task.partKey, pick: task.showPart,
+      rows: parts.shown.map((p) => ({ key: p.key, cells: [<b key="b">{p.cells[0]}</b>, ...p.cells.slice(1), <span key="s" className="ibx-status" data-tone={p.status === "open" ? "open" : p.label ? tone(p.label) : "settled"}>{p.label ?? PART_STATUS[p.status]}</span>] })),
+    };
+  } else if (tab === "done") {
+    list = {
+      name: "Done", columns: ["Task", "Workspace", "Decision", "When"], search: past.search, chosen: picked, pick: setPicked,
+      rows: past.shown.map((r) => ({ key: doneKey(r), cells: [<><b>{r.title}</b>{r.reason && <small>{r.reason}</small>}</>, r.workspace, <span key="s" className="ibx-status" data-tone={tone(r.label)}>{r.label}</span>, whenDone(r.at)] })),
+    };
+  } else {
+    const yours = tab === "you";
+    const due = tasks.some((t) => t.due); // a column nobody fills is left out
+    list = {
+      name: yours ? "For you" : "Waiting for others", columns: yours ? ["Task", "Workspace", "Open", ...(due ? ["Due"] : []), "Since"] : ["Task", "Workspace", "Waits for", "Since"], search: mine.search,
+      chosen: id, pick: (key) => go(tab, key),
+      rows: mine.shown.map((t) => ({ key: t.id, cells: yours ? [named(t), t.workspace, openText(t), ...(due ? [<span key="d" className="ibx-due">{dueText(t.due)}</span>] : []), since(t.since)] : [named(t), t.workspace, t.waits_for, since(t.since)] })),
+    };
+  }
+  const pick = (key: string) => {
+    list.pick(key);
+    showRef.current(); // also for the row that is chosen already: the person may have closed the panel
+  };
+
+  const listShown = list.rows.some((r) => r.key === list.chosen);
+  useEffect(() => { // also a row that the address names or a decision moved on to
+    if (listShown) document.querySelector(".inbox-table [aria-selected=true]")?.scrollIntoView?.({ block: "nearest" });
+  }, [list.chosen, listShown]);
+
+  // J K move through the list; A, O and R press the panel's button with that letter. A closed panel is opened first: nobody decides what they do not see.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!plainKey(e)) return;
+      const k = e.key.toLowerCase();
+      if (k === "j" || k === "k") {
+        const now = list.rows.findIndex((r) => r.key === list.chosen);
+        const to = list.rows[Math.min(Math.max(now + (k === "j" ? 1 : -1), 0), list.rows.length - 1)];
+        if (!to) return;
+        pick(to.key);
+      } else if (id !== null && !e.repeat && (k === "a" || k === "o" || k === "r")) { // a key held down decides once
+        const button = document.querySelector<HTMLButtonElement>(`.ctx-panel [data-box="decision"] button[data-key="${k}"]:not(:disabled)`);
+        if (!button) return showRef.current();
+        e.preventDefault(); // the letter must not land in the field its form opens
+        button.click();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+
+  const source = tab === "done" ? done : inbox;
+  const total = tab === "done" ? doneRows.length : tasks.length;
+  const empty = !asList && !!source.data && total === 0;
+
+  function body(): ReactNode {
+    if (source.isError && !source.data) {
+      return <LoadFailed title="The Inbox could not be loaded" text="Nothing is lost. Your decisions so far are saved." onRetry={() => void source.refetch()} />;
+    }
+    if (!source.data) return <RowsLoading rows={9} />;
+    if (empty && tab === "you") return <Nothing title="Nothing waits for you."><p>New decisions from every workspace appear here.</p><a className="ibx-link" href="#/home">Back to Home</a></Nothing>;
+    if (empty) return <Nothing title={tab === "done" ? "You have not decided anything yet." : "Nothing of yours waits for someone else."} />;
+    return <>{list.search}<List name={list.name} columns={list.columns} rows={list.rows} chosen={list.chosen} onPick={pick} /></>;
+  }
+
+  return (
+    <section className="inbox" aria-label="Inbox">
+      <header className="page-bar"><h1>Inbox</h1></header>
+      <StepTabs label="Inbox lists" active={tab} onSelect={(t) => { setListed(null); setPicked(null); go(t as Tab, null); }}
+        tabs={[{ id: "you", label: "For you", badge: you.length }, { id: "waiting", label: "Waiting for others", badge: others.length }, { id: "done", label: "Done" }]} />
+      {asList && <div className="inbox-back"><button type="button" className="ibx-ghost" onClick={() => setListed(null)}><Icon name="Back" />Back to all tasks</button><h2>{task.detail?.title}</h2></div>}
+      {body()}
+    </section>
+  );
+}

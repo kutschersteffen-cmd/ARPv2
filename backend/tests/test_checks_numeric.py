@@ -1,0 +1,210 @@
+import pytest
+
+from arp.checks.numeric import candidates, check_caption_scale, check_number_in_span, check_row_label, parse_number
+from arp.checks.runner import CheckContext
+from arp.grounding import ground_citations
+from arp.schemas.common import Citation, CompanyRef, DocType, SourceDocument
+from arp.schemas.datapoints import DataPointSchema, ExtractedField, FieldDataType, FieldDefinition
+
+
+def _spec(name="Scope 1 emissions", **kw):
+    return FieldDefinition(
+        field_id="f1", name=name, description="d", data_type=FieldDataType.NUMBER, extraction_instructions="i", **kw
+    )
+
+
+def _run(check, spec, text, quote, *, value, raw, method="exact", span=None, scale=None):
+    doc = SourceDocument(doc_id="d1", company_id="c1", doc_type=DocType.SUSTAINABILITY_REPORT, title="t", full_text=text)
+    start = text.index(quote)
+    cit = Citation(
+        doc_id="d1", doc_type=DocType.SUSTAINABILITY_REPORT, quote=quote, grounded=True, span_text=span or quote,
+        char_start=start, char_end=start + len(quote), match_method=method,
+    )
+    field = ExtractedField(
+        field_id="f1", field_name="f1", value=value, raw_value_text=raw, confidence=0.9,
+        value_state="found", citations=[cit], scale_applied=scale,
+    )
+    ctx = CheckContext(
+        company=CompanyRef(company_id="c1", name="A"), issuer_key="k",
+        schema=DataPointSchema(name="s", fields=[spec]), documents_by_id={"d1": doc}, record_fields=[field],
+    )
+    (r,) = check(spec, field, ctx)
+    return r
+
+
+def test_fuzzy_quote_with_changed_digit_fails():
+    q = "Scope 1 emissions of 4,270 tCO2e"
+    r = _run(check_number_in_span, _spec(), q, q, value=4210.0, raw="4,210", method="fuzzy")
+    assert (r.check_id, r.outcome, r.severity) == ("numeric.in_span", "fail", "block")
+
+
+def test_exact_number_in_span_passes():
+    q = "Scope 1 emissions of 4,210 tCO2e"
+    r = _run(check_number_in_span, _spec(), q, q, value=4210.0, raw="4,210")
+    assert r.outcome == "pass"
+
+
+@pytest.mark.parametrize(
+    "q,value,raw",
+    [
+        ("Scope 1 4,210 tCO2e", 4210.0, "4,210"),
+        ("FY 2023 4.210,5 t", 4210.5, "4.210,5"),
+        ("Scope 1 4\u00a0210,5", 4210.5, "4 210,5"),
+        ("4,210 1,100", 4210.0, "4,210"),
+        ("Scope 1 emissions 2023 4,210", 4210.0, "4,210"),
+    ],
+)
+def test_in_span_value_adjacent_to_digit_tokens(q, value, raw):
+    assert _run(check_number_in_span, _spec(), q, q, value=value, raw=raw).outcome == "pass"
+
+
+@pytest.mark.parametrize("q,joined", [  # spec pdf-raised-digits, AC-16
+    ("emissions fell in 2023 89 by", 202389.0),
+    ("a target of 592 18 GW", 59218.0),
+    ("World total 7 3,700,000 t", 73700000.0),
+    ("Scope 1 4,210 tCO2e", 14210.0),
+    ("a penalty of EUR 100  114 per tonne", 100114.0),
+])
+def test_a_number_joined_over_a_space_is_not_in_the_span(q, joined):
+    assert _run(check_number_in_span, _spec(), q, q, value=joined, raw=f"{joined:.0f}").outcome == "fail"
+
+
+@pytest.mark.parametrize("q,value", [  # AC-17
+    ("sold 3 700 000 t", 3700000.0), ("sold 3\u00a0700\u00a0000,5 t", 3700000.5), ("sold 3\u202f700 t", 3700.0),
+    ("a loss of (3 700 000)", 3700000.0), ("in 2023 3 700 000 t", 3700000.0), ("sold 27 563 529 14 t", 27563529.0),
+])
+def test_thousands_set_apart_by_spaces_are_one_number(q, value):
+    assert _run(check_number_in_span, _spec(), q, q, value=value, raw=str(value)).outcome == "pass"
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("1,234.5", 1234.5), ("4.210,5", 4210.5), ("4 210,5", 4210.5), ("(1,234)", -1234.0),
+        ("−1,234", -1234.0), ("1'234", 1234.0), ("1,5", 1.5), ("12.5%", 12.5), ("1.234.567", 1234567.0),
+    ],
+)
+def test_parse_number_formats(text, expected):
+    assert parse_number(text) == expected
+
+
+_CAP = "Emissions (in thousands of tonnes)\nScope 1  1,234  1,100\n"
+
+
+def test_caption_in_thousands_without_scale_warns():
+    r = _run(check_caption_scale, _spec(), _CAP, "Scope 1  1,234", value=1234.0, raw="1,234")
+    assert (r.check_id, r.outcome, r.severity) == ("numeric.caption_scale", "fail", "warn")
+
+
+def test_caption_scale_applied_passes():
+    r = _run(check_caption_scale, _spec(), _CAP, "Scope 1  1,234", value=1234000.0, raw="1,234", scale=1000.0)
+    assert r.outcome == "pass"
+
+
+def test_german_caption_scale_is_found():
+    cap = "Umsatz (in Mio. EUR)\nKonzern  21.460,2  21.156,4\n"
+    r = _run(check_caption_scale, _spec(), cap, "Konzern  21.460,2", value=21460.2, raw="21.460,2")
+    assert (r.check_id, r.outcome) == ("numeric.caption_scale", "fail")
+
+
+def test_row_label_mismatch_warns():
+    spec = _spec(seed_keywords=["scope 1"])
+    t = "Water withdrawal  1,234  1,100\n"
+    r = _run(check_row_label, spec, t, "1,234", value=1234.0, raw="1,234")
+    assert (r.check_id, r.outcome) == ("numeric.row_label", "fail")
+    t = "Scope 1 emissions  1,234  1,100\n"
+    assert _run(check_row_label, spec, t, "1,234", value=1234.0, raw="1,234").outcome == "pass"
+    t = "Water use rose to 1,234 last year.\n"
+    assert _run(check_row_label, spec, t, "1,234", value=1234.0, raw="1,234").outcome == "not_applicable"
+
+
+# Spec 2026-10-31-extraction-quick-wins, AC-15 to AC-16
+_PROSE = "Water withdrawal fell from 1,234 to 1,100 as planned.\n"
+
+
+@pytest.mark.parametrize("dt,value", [(FieldDataType.BOOLEAN, True), (FieldDataType.ENUM, "eu_taxonomy"),
+                                      (FieldDataType.STRING, "text"), (FieldDataType.DATE, "2025-12-31")])
+def test_ac15_row_label_not_applicable_for_non_numeric(dt, value):
+    spec = _spec(seed_keywords=["scope 1"]).model_copy(update={"data_type": dt, "allowed_values": ["eu_taxonomy"]})
+    r = _run(check_row_label, spec, _PROSE, "fell from 1,234 to 1,100", value=value, raw="x")
+    assert r.outcome == "not_applicable"
+
+
+def test_ac16_row_label_still_fails_on_currency():
+    spec = _spec(seed_keywords=["scope 1"]).model_copy(update={"data_type": FieldDataType.CURRENCY_AMOUNT})
+    r = _run(check_row_label, spec, "Water withdrawal  1,234  1,100\n", "1,234", value=1234.0, raw="1,234")
+    assert r.outcome == "fail"
+
+
+def _checked(document, quote, value):
+    """The number check on a quote grounded in the document, as an extraction runs it."""
+    doc = SourceDocument(doc_id="d1", company_id="c1", doc_type=DocType.SUSTAINABILITY_REPORT, title="t", full_text=document)
+    [cit] = ground_citations([Citation(doc_id="d1", doc_type=doc.doc_type, quote=quote)], {"d1": doc})
+    assert cit.grounded and document[cit.char_start:cit.char_end] == cit.span_text
+    field = ExtractedField(
+        field_id="f1", field_name="f1", value=value, raw_value_text=str(value), confidence=0.9, value_state="found", citations=[cit],
+    )
+    ctx = CheckContext(
+        company=CompanyRef(company_id="c1", name="A"), issuer_key="k",
+        schema=DataPointSchema(name="s", fields=[_spec()]), documents_by_id={"d1": doc}, record_fields=[field],
+    )
+    return check_number_in_span(_spec(), field, ctx)[0].outcome
+
+
+COMMAS = "Sales were 4,210 in 2024 and 5,310 in 2025.\n"
+SPACES = "Sales were 4 210 in 2024 and 5 310 in 2025.\n"
+
+
+@pytest.mark.parametrize("document,quote,part,whole", [  # spec pdf-raised-digits, AC-21
+    ("Storage will reach 592 GW", "Storage will reach 59", 59, 592),
+    (COMMAS + "Output was 3,700,000 t", "Output was 3,700", 3700, 3700000),
+    (COMMAS + "Output was 13,700 t of steel in all", "3,700 t of steel in all", 3700, 13700),
+    (SPACES + "Output was 3 700 000 t", "Output was 3 700", 3700, 3700000),
+    ("Output was 3\u00a0700\u00a0000 t", "Output was 3", 3, 3700000),
+    ("The share rose to 12.75 percent", "The share rose to 12", 12, 12.75),
+])
+def test_a_quote_that_stops_inside_a_number_states_the_whole_number(document, quote, part, whole):
+    assert _checked(document, quote, part) == "fail"
+    assert _checked(document, quote, whole) == "pass"
+
+
+@pytest.mark.parametrize("report,quote,value,outcome", [
+    (COMMAS, "a penalty of EUR 100 114 per tonne", 100, "pass"),  # AC-22: a mark, since this report writes 4,210
+    (COMMAS, "a penalty of EUR 100 114 per tonne", 100114, "fail"),
+    (COMMAS, "World total 7 950 000 t", 7950000, "fail"),
+    (SPACES, "World total 950 000 t", 950000, "pass"),  # AC-23
+    (SPACES, "World total 950 000 t", 950, "fail"),
+])
+def test_the_report_decides_whether_a_space_sets_thousands_apart(report, quote, value, outcome):
+    assert _checked(report + quote, quote, value) == outcome
+
+
+def test_a_quote_that_ends_at_a_number_is_not_widened():
+    text = COMMAS + "A loss of (3,700) in 2025. 12 plants closed"
+    doc = SourceDocument(doc_id="d1", company_id="c1", doc_type=DocType.OTHER, title="t", full_text=text)
+    for quote in ("A loss of (3,700) in 2025", "loss of (3,700", "in 2025. 12 plants"):
+        [cit] = ground_citations([Citation(doc_id="d1", doc_type=DocType.OTHER, quote=quote)], {"d1": doc})
+        assert cit.span_text == quote
+
+
+@pytest.mark.parametrize("text,numbers", [("100 114", []), ("3 700 000", []), ("4,210", [4210.0]), ("2023 89", [2023.0, 89.0])])
+def test_without_the_report_an_unclear_number_counts_as_none(text, numbers):  # AC-24
+    assert candidates(text, None) == numbers
+
+
+DECIMAL_COMMA = "Ships below 5 000 GT. Fewer than 200 000 permanent residents. Emission factors 3,114 and 2,750 and 1,913, shares 13,5 and 0,0405, 6,0 and 2,2.\n"
+
+
+@pytest.mark.parametrize("quote,value,outcome", [  # AC-25: "3,114" is a decimal in a report that also writes "13,5"
+    ("Fewer than 200 000 permanent residents", 200000, "pass"), ("Fewer than 200 000 permanent residents", 200, "fail"),
+    ("Ships below 5 000 GT", 5000, "pass"), ("Ships below 5 000 GT", 5, "fail"),
+])
+def test_three_place_decimals_are_not_thousands(quote, value, outcome):
+    assert _checked(DECIMAL_COMMA, quote, value) == outcome
+
+
+@pytest.mark.parametrize("text,numbers", [
+    ("12 345,678 t", [12345.678]), ("3\u00a0700\u00a0000,500 t", [3700000.5]), ("CO2 500 t", [2.0, 500.0]),
+])
+def test_thousands_with_decimals_and_labels(text, numbers):  # AC-26
+    assert candidates(text) == numbers

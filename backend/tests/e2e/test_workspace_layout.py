@@ -1,0 +1,45 @@
+"""Workspace page layout (expressive-ui-orb slice 3, reshaped by app-layout-linear slice 4) against the running app."""
+
+import pytest
+
+from tests.e2e.test_ui_polish_2 import URL, _open, page  # noqa: F401  (page is a fixture)
+
+pytestmark = [
+    pytest.mark.e2e,
+    pytest.mark.skipif(not URL, reason="ARP_E2E_URL not set -- start backend/scripts/e2e_stack.sh"),
+]
+
+WORKSPACES = ["transitionIntel", "rdLab", "dataHub"]  # StewardIQ opens on its cockpit (research-workbench slice 7)
+T = "2026-11-22T10:00:00Z"
+R1 = {"run_id": "r1", "run_type": "emerging_themes", "status": "running", "review_count": 0, "company_count": 480,
+      "completed_count": 212, "failed_count": 0, "params": {}, "created_at": T, "updated_at": T}
+
+# Each word of the title, as the lines it was laid out on: a word split over two lines shows up as two entries.
+WORD_LINES = """e => { const r = document.createRange(); const t = e.firstChild; const out = [];
+  for (const m of t.data.matchAll(/\\S+/g)) { r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length);
+    out.push([m[0], new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size]); }
+  return out; }"""
+
+
+@pytest.mark.parametrize("width", [390, 761, 900, 1081, 1100, 1170, 1280, 1421, 1440, 1600])
+def test_title_wraps_between_words(page, width):  # noqa: F811
+    for ws in WORKSPACES:
+        _open(page, f"/#/{ws}", width, 900)
+        h1 = page.locator("main#main h1")  # the head of a workspace page, or the title of Design Studio / Data Hub (research-workbench slice 9)
+        split = [w for w, lines in h1.evaluate(WORD_LINES) if lines > 1]
+        assert split == [], (ws, width, split)
+
+
+# removed with research-workbench slice 6 and 9: no screen renders the workspace page's cards any more
+
+
+
+def test_no_ask_button_for_a_viewer(page):  # noqa: F811
+    def me(route):
+        resp = route.fetch()
+        route.fulfill(response=resp, json={**resp.json(), "role": "viewer"})
+
+    page.route("**/api/me", me)
+    _open(page, "/#/rdLab")
+    assert page.get_by_role("button", name="Ask about Theme Lab").count() == 0
+    assert page.get_by_role("complementary", name="Ask ARP").count() == 0

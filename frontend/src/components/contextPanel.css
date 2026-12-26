@@ -1,0 +1,62 @@
+/* The context panel (spec context-panel): the right column of the app grid from 1101 px (it pushes the page), over the page below it.
+   Colours are the sidebar's: --arp-rail and --arp-line. The selected tab is underlined in ink, no bar on one side of a box. */
+.ctx-panel { position: sticky; top: 0; z-index: 40; display: flex; flex-direction: column; box-sizing: border-box; height: 100vh; height: 100dvh; background: var(--arp-rail); border-left: 1px solid var(--arp-line); color: var(--text); }
+/* The panel's own buttons start bare; the buttons a page puts in its head and tabs keep their own look. */
+.ctx-close,.ask-tab button { margin: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+
+/* Its first row is the app's page bar (pageBar.css): same height, same title size, so one line crosses all panes and stays put.
+   What the page adds (a detail, buttons, a chart) comes below the line. */
+.ctx-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; max-height: 60%; overflow-y: auto; gap: 0 4px; padding: 0 12px 0 16px;
+  background: linear-gradient(var(--arp-line), var(--arp-line)) 0 calc(var(--topbar-h) - 1px) / 100% 1px no-repeat; }
+.ctx-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font: 600 14.5px/var(--topbar-h) var(--font-sans); letter-spacing: -0.015em; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-head p { margin: 0; color: var(--muted); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.ctx-head > :is(p, .ctx-actions, .ctx-chart) { order: 1; flex: 1 1 100%; min-width: 0; padding: 10px 0 0; }
+.ctx-head:has(> :is(p, .ctx-actions, .ctx-chart)) { padding-bottom: 10px; }
+.ctx-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ctx-close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: var(--r-sm); color: var(--muted); }
+.ctx-close:hover { background: var(--arp-hover); color: var(--text); }
+
+.ctx-panel .ctx-tabs { flex: none; margin: 0; padding: 0 16px; }
+.ctx-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; }
+
+/* Content and the decision on it as one frame: the tabs on top, the content scrolling, the decision always in sight at the foot. */
+.ctx-plain { display: contents; }
+.ctx-unit { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; container: ctx-unit / inline-size; }
+.ctx-foot { flex: none; container: ctx-unit / inline-size; max-height: 50%; overflow-y: auto; border-top: 1px solid var(--arp-line); }
+.ctx-panel .ctx-foot [data-box="decision"] { padding: 12px; border: 0; border-radius: 0; }
+
+/* Below 1101 px the panel lies over the page, as wide as the person set it; on a phone as wide as the window. */
+@media (max-width: 1100px) {
+  .ctx-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 50; width: var(--ctx-w, 340px); box-shadow: -16px 0 40px rgb(0 0 0 / 0.18); }
+}
+@media (max-width: 600px) {
+  .ctx-panel { z-index: 65; width: 100%; box-shadow: none; }
+  .ctx-panel .wb-pane-grip { display: none; }
+}
+
+/* Lines of a trace tab and the pages that fill the panel (Checks). */
+.ctx-empty { margin: 16px; }
+.ctx-trace { margin: 0; padding: 8px 16px; list-style: none; font-size: 13px; }
+.ctx-trace li { display: flex; flex-wrap: wrap; column-gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--arp-line); color: var(--arp-ink2); }
+.ctx-trace .mono { color: var(--arp-ink); }
+/* The call the agent is on: a wash and a blue time, no cursor. */
+.ctx-trace .ctx-trace-live { background: var(--arp-run-wash); }
+.ctx-trace .ctx-trace-live > .mono:first-child { color: var(--arp-run); }
+.ctx-reasons { margin: 0; padding: 8px 16px; list-style: none; font-size: 13px; }
+.ctx-reasons li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--arp-line); color: var(--arp-ink); }
+
+/* A source in the Source tab (a document page, a fact trail, a report preview), padded like the other tabs, with `Close source` at its end.
+   The tab scrolls, so the document's own panel sizing goes. */
+.ctx-body :is(.source-panel-in-panel, .trail-panel, .preview-source) { box-sizing: border-box; padding: 16px; }
+.source-panel.source-panel-in-panel { position: static; flex: 1 0 auto; height: auto; max-height: none; background: none; border: 0; border-radius: 0; }
+.source-panel-in-panel :is(.source-page, .source-text) { flex: none; overflow: visible; }
+.source-panel-in-panel .source-text { max-height: 60vh; overflow: auto; }
+.source-panel-in-panel .source-panel-iframe { flex: 1 1 auto; min-height: 40vh; }
+.source-panel-close { display: block; align-self: flex-start; margin-top: 16px; }
+
+/* A named tab's content (spec research-workbench, decision 9). */
+.ctx-pane { box-sizing: border-box; display: grid; gap: 12px; padding: 16px; }
+.ctx-body .pb-source { padding: 16px; }
+
+/* The button in a table row's first cell: it opens the row in the panel, so the row can be reached from the keyboard. */
+table button.row-pick { display: inline; height: auto; min-height: 0; padding: 0; text-align: left; background: transparent; color: inherit; border: 0; font: inherit; }

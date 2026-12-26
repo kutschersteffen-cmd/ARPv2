@@ -1,0 +1,410 @@
+name: Holdout acceptance
+
+# Runs the hidden acceptance tests (private repo kutschersteffen-cmd/holdout) against this PR's build
+# (spec docs/superpowers/specs/2026-11-15-holdout-faster-runs-design.md).
+# - A PR runs only its own rows: `Spec: <slug>` in the description runs that spec's rows (`run.py --spec <slug>
+#   --no-regression`); a `Rows: AC-1, AC-4` line narrows them to one slice. A PR without `Spec:` runs no rows.
+# - The full suite runs nightly and on manual runs, and on a PR whose description has a line that is exactly
+#   `Holdout: full`: 8 jobs `Holdout shard K/8`, each `run.py --shard K/8`, all on the same holdout commit.
+# - The job `Holdout acceptance` (the required check) is green only when every job this run needs is green
+#   and, for a full run, the shards reported exactly the rows of `run.py --list`.
+# - On a PR whose body does not contain `Holdout: full` (the usual case), `Holdout acceptance` plans and runs the
+#   own rows itself, so the PR waits for one runner instead of three in a row; setup and the test jobs skip.
+#   The plan and the test run live in .github/actions/holdout-plan and .github/actions/holdout-run.
+# - A full run is a ratchet (audit B6-05): a failing row listed in .github/holdout_known_failures.txt does not fail it,
+#   a failing row that is not listed does (.github/scripts/holdout_ratchet.py). The summary shows the skips per spec.
+# - A failed nightly run, or a failed manual run on main, opens one issue; a green one closes the open ones.
+# - In a merge-queue run (merge_group) nothing is tested: the PR already ran its rows on its own head, and a queue run
+#   has no PR body to read `Spec:` from. `Holdout acceptance` reports green so the queue can merge; the nightly full run
+#   on main covers the combination of merged PRs.
+# The holdout repo's run.py prints only result lines (`<folder> AC-n: pass|fail|skip`) and `<group>: done in N s`, so the
+# implementing agent, which can read these logs, learns which row failed and never how it was checked. The tests
+# are fetched after the app has started and deleted when the job ends; the only artifact is each shard's result
+# lines. Needs the HOLDOUT_TOKEN secret (read-only access to the holdout repo); without it the run warns and passes.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+  merge_group:  # the merge queue: `Holdout acceptance` passes at once, the PR's own rows ran on the PR (see below)
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      drill_fail:
+        description: "Drill: run no tests; Holdout shard 1/8 fails with 'drill AC-1: fail' and a 'Holdout drill failed' issue opens"
+        type: boolean
+        default: false
+
+# One run per PR: a push cancels the run for the older commit. An edit (the Spec:/Rows:/Holdout: lines live in
+# the PR body) queues behind a running run instead of cancelling it. Each manual run has its own group, so it
+# never cancels and is never cancelled by another run. A queue entry has its own group (its ref).
+concurrency:
+  group: holdout-${{ (github.event_name == 'merge_group' && format('mq-{0}', github.ref)) || github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id)) || 'nightly' }}
+  cancel-in-progress: ${{ github.event.action != 'edited' }}
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    name: Holdout setup
+    if: "${{ github.event_name != 'merge_group' && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.body, 'Holdout: full')) }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      enabled: ${{ steps.plan.outputs.enabled }}
+      parts: ${{ steps.plan.outputs.parts }}
+      shards: ${{ steps.plan.outputs.shards }}
+      spec: ${{ steps.plan.outputs.spec }}
+      rows: ${{ steps.plan.outputs.rows }}
+      full: ${{ steps.plan.outputs.full }}
+      drill: ${{ steps.plan.outputs.drill }}
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      # Skipped, still reporting success so a required check never stays pending:
+      # - a title-only edit when the newest completed run on this commit succeeded (a failed or cancelled one reruns);
+      # - PRs that change no app code: every file under docs/ or .claude/, or a *.md anywhere;
+      # - no HOLDOUT_TOKEN.
+      # Otherwise it picks the test jobs (`parts`) and the holdout commit every job checks out.
+      # The Rows: line is parsed by a self-tested script (holdout_rows.py), in a step without the HOLDOUT_TOKEN.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: |
+            .github/scripts
+            .github/actions
+          persist-credentials: false
+
+      - name: Plan the run
+        id: plan
+        uses: ./.github/actions/holdout-plan
+        with:
+          token: ${{ secrets.HOLDOUT_TOKEN }}
+          drill: ${{ github.event_name == 'workflow_dispatch' && inputs.drill_fail }}
+
+  # One job per part: `own` (this PR's own rows) and/or the shards `K/8` of the full suite.
+  test:
+    name: ${{ matrix.part == 'own' && 'Holdout own rows' || format('Holdout shard {0}', matrix.part) }}
+    needs: setup
+    if: needs.setup.outputs.enabled == 'true' && needs.setup.outputs.parts != '[]'
+    runs-on: ubuntu-24.04  # playwright --with-deps fails on 26.04 images (apt font packages)
+    timeout-minutes: ${{ matrix.part == 'own' && 45 || 90 }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.setup.outputs.parts) }}
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: arp
+          POSTGRES_PASSWORD: arp
+          POSTGRES_DB: arp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      ARP_POSTGRES_DSN: postgresql+psycopg://arp:arp@localhost:5432/arp_test
+      PART: ${{ matrix.part }}
+      DRILL: ${{ needs.setup.outputs.drill }}
+    steps:
+      - name: Drill (no tests)
+        if: env.DRILL == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          if [ "$PART" = 1/8 ]; then echo "drill AC-1: fail" | tee "$RUNNER_TEMP/results/out.txt"; exit 1; fi
+          echo "Drill: no tests in this part."
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.DRILL != 'true'
+
+      - name: Run the hidden tests
+        if: env.DRILL != 'true'
+        uses: ./.github/actions/holdout-run
+        with:
+          part: ${{ matrix.part }}
+          spec: ${{ needs.setup.outputs.spec }}
+          rows: ${{ needs.setup.outputs.rows }}
+          commit: ${{ needs.setup.outputs.commit }}
+          token: ${{ secrets.HOLDOUT_TOKEN }}
+          demo-token: ${{ secrets.DEMO_DATA_TOKEN || secrets.HOLDOUT_TOKEN }}
+
+      - name: Remove the hidden tests
+        if: always()
+        run: rm -rf .holdout
+
+      # Only the shard line and the result lines travel to `Holdout acceptance`: nothing else of the hidden tests.
+      - name: Keep the result lines
+        if: always() && matrix.part != 'own' && env.DRILL != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          grep -E '^holdout shard: [0-9]+/[0-9]+$|^[^ ]+ AC-[^ ]+: (pass|fail|skip)$' "$RUNNER_TEMP/out.txt" \
+            >"$RUNNER_TEMP/results/out.txt" || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.part != 'own'
+        with:
+          name: holdout-results-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/results/out.txt
+          if-no-files-found: ignore
+          overwrite: true  # "Re-run failed jobs" uploads the same name again
+          retention-days: 7
+
+  acceptance:
+    name: Holdout acceptance
+    needs: [setup, test]
+    if: always()
+    runs-on: ubuntu-24.04  # playwright --with-deps fails on 26.04 images (apt font packages)
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      checks: read  # annotations: did a cancelled job hit its time limit?
+      issues: write
+    env:
+      SETUP: ${{ needs.setup.result }}
+      TEST: ${{ needs.test.result }}
+      ENABLED: ${{ needs.setup.outputs.enabled }}
+      PARTS: ${{ needs.setup.outputs.parts }}
+      SHARDS: ${{ needs.setup.outputs.shards }}
+      FULL: ${{ needs.setup.outputs.full }}
+      DRILL: ${{ needs.setup.outputs.drill }}
+      COMMIT: ${{ needs.setup.outputs.commit }}
+      # A full run on main (nightly or manual) opens or closes the failure issue.
+      ON_MAIN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      GH_TOKEN: ${{ github.token }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # One-job path: a PR without `Holdout: full` (setup and test skipped).
+      FAST: "${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.body, 'Holdout: full') }}"
+      MERGE_GROUP: ${{ github.event_name == 'merge_group' }}
+      ARP_POSTGRES_DSN: postgresql+psycopg://arp:arp@localhost:5432/arp_test
+    services:  # the one-job path runs the app here (a queue run starts it too, ~20-30 s, for an echo)
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: arp
+          POSTGRES_PASSWORD: arp
+          POSTGRES_DB: arp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.FAST == 'true'
+
+      - name: Plan the run
+        id: fastplan
+        if: env.FAST == 'true'
+        uses: ./.github/actions/holdout-plan
+        with:
+          token: ${{ secrets.HOLDOUT_TOKEN }}
+
+      - name: Run the own rows
+        if: env.FAST == 'true' && steps.fastplan.outputs.enabled == 'true' && contains(steps.fastplan.outputs.parts, 'own')
+        uses: ./.github/actions/holdout-run
+        with:
+          part: own
+          spec: ${{ steps.fastplan.outputs.spec }}
+          rows: ${{ steps.fastplan.outputs.rows }}
+          commit: ${{ steps.fastplan.outputs.commit }}
+          token: ${{ secrets.HOLDOUT_TOKEN }}
+          demo-token: ${{ secrets.DEMO_DATA_TOKEN || secrets.HOLDOUT_TOKEN }}
+
+      - name: Merge queue entry
+        if: env.MERGE_GROUP == 'true'
+        run: echo "Holdout acceptance green. The PR ran its own rows on its head; the nightly full run covers the merged combination."
+
+      - name: Check the jobs this run needs
+        id: jobs
+        if: env.FAST != 'true' && env.MERGE_GROUP != 'true'
+        run: |
+          if [ "$SETUP" != success ]; then
+            echo "Holdout acceptance: Holdout setup concluded $SETUP."
+            echo "ok=false" >>"$GITHUB_OUTPUT"
+            if [ "$ON_MAIN" = true ]; then echo "full=true" >>"$GITHUB_OUTPUT"; fi  # for the issue
+            exit 0
+          fi
+          if [ "$ENABLED" != true ]; then echo "Holdout acceptance skipped (the reason is in Holdout setup)."; echo "ok=true" >>"$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$PARTS" = "[]" ]; then echo "Holdout acceptance: no Spec: line; hidden rows run nightly on main."; echo "ok=true" >>"$GITHUB_OUTPUT"; exit 0; fi
+          echo "Test jobs ($PARTS): $TEST"
+          if [ "$TEST" = success ]; then echo "ok=true" >>"$GITHUB_OUTPUT"; else echo "ok=false" >>"$GITHUB_OUTPUT"; fi
+          if [ "$FULL" = true ]; then echo "full=true" >>"$GITHUB_OUTPUT"; fi
+          if [ "$FULL" = true ] && [ "$DRILL" != true ]; then echo "complete=true" >>"$GITHUB_OUTPUT"; fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.jobs.outputs.full == 'true'
+        with:
+          fetch-depth: ${{ env.ON_MAIN == 'true' && '0' || '1' }}
+          filter: blob:none
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !cancelled() && steps.jobs.outputs.full == 'true' }}
+        with:
+          pattern: holdout-results-*
+          path: ${{ runner.temp }}/results
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: ${{ !cancelled() && steps.jobs.outputs.complete == 'true' }}
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/pyproject.toml
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: ${{ !cancelled() && steps.jobs.outputs.complete == 'true' }}
+        with:
+          repository: kutschersteffen-cmd/holdout
+          ref: ${{ env.COMMIT }}
+          token: ${{ secrets.HOLDOUT_TOKEN }}
+          persist-credentials: false
+          path: .holdout
+
+      - name: Check every row ran exactly once
+        id: complete
+        if: ${{ !cancelled() && steps.jobs.outputs.complete == 'true' }}
+        shell: bash
+        run: |
+          echo "holdout commit: $COMMIT"
+          # run.py --list starts no app; install the test packages only if collecting rows needs them.
+          if ! python .holdout/run.py --list >"$RUNNER_TEMP/list.txt" 2>/dev/null; then
+            (cd backend && pip install -q -e ".[all,dev,postgres,emerging_themes]")
+            python .holdout/run.py --list >"$RUNNER_TEMP/list.txt"
+          fi
+          rm -rf .holdout
+          find "$RUNNER_TEMP/results" -name out.txt -print0 | sort -z >"$RUNNER_TEMP/files"
+          if xargs -0 -a "$RUNNER_TEMP/files" python3 .github/scripts/holdout_complete.py "$SHARDS" "$RUNNER_TEMP/list.txt" |
+            tee "$RUNNER_TEMP/complete.txt"; then
+            echo "ok=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Remove the hidden tests
+        if: always()
+        run: rm -rf .holdout
+
+      # Failing rows that are not in the known list. Reads only the result lines the shards kept.
+      - name: Ratchet on the known failures
+        id: ratchet
+        if: ${{ !cancelled() && steps.jobs.outputs.complete == 'true' }}
+        shell: bash  # with pipefail, so a failing ratchet script is not hidden by `tee`
+        run: |
+          if xargs -0 -a "$RUNNER_TEMP/files" python3 .github/scripts/holdout_ratchet.py .github/holdout_known_failures.txt |
+            tee "$RUNNER_TEMP/ratchet.txt"; then
+            echo "ok=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >>"$GITHUB_OUTPUT"
+          fi
+          { echo '### Holdout ratchet'; echo '```'; cat "$RUNNER_TEMP/ratchet.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Open an issue when a full run on main fails
+        if: >-
+          ${{ !cancelled() && env.ON_MAIN == 'true' && env.ENABLED != 'false' && (steps.jobs.outputs.ok != 'true' ||
+          (steps.jobs.outputs.complete == 'true' && (steps.complete.outputs.ok != 'true' || steps.ratchet.outputs.ok != 'true'))) }}
+        env:
+          COMPLETE_OK: ${{ steps.complete.outputs.ok }}
+          RATCHET_OK: ${{ steps.ratchet.outputs.ok }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --paginate \
+            --jq '.jobs[] | select(.name != "Holdout acceptance") | "\(.conclusion)\t\(.name)\t\(.id)"' >"$RUNNER_TEMP/jobs.raw"
+          # A job past its timeout-minutes concludes `cancelled`, with an annotation saying so: count it as timed_out
+          # (owner decision 16 Nov 2026). `cancelled()` stays false here even after a hand cancel, because this job
+          # starts after it, so the job conclusions are what tell a run cancel from a timeout.
+          while IFS=$'\t' read -r c n id; do
+            if [ "$c" = cancelled ]; then  # unreadable annotations count as a timeout: an extra issue beats a missed one
+              a=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" --jq '.[].message') || a='exceeded the maximum execution time'
+              if grep -q 'exceeded the maximum execution time' <<<"$a"; then c=timed_out; fi
+            fi
+            printf '%s\t%s\n' "$c" "$n"
+          done <"$RUNNER_TEMP/jobs.raw" >"$RUNNER_TEMP/jobs.txt"
+          cat "$RUNNER_TEMP/jobs.txt"
+          # Failed or timed out → issue. Only other cancellations (the run cancelled by hand, or replaced by a newer
+          # run) → none, even with rows missing.
+          if ! grep -qE '^(failure|timed_out)'$'\t' "$RUNNER_TEMP/jobs.txt"; then
+            if grep -qE '^cancelled'$'\t' "$RUNNER_TEMP/jobs.txt" || { [ "$COMPLETE_OK" = true ] && [ "$RATCHET_OK" = true ]; }; then
+              echo "No issue: no job failed or timed out."
+              exit 0
+            fi
+          fi
+
+          since=$(date -u -d '30 days ago' +%F)
+          last=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/holdout.yml/runs" -f event=schedule -f branch=main \
+            -f status=success -f created=">=$since" -f per_page=1 --jq '.workflow_runs[0].head_sha // empty')
+          if [ -n "$last" ]; then
+            merges="main commits since the last green nightly: ${last:0:7}..${GITHUB_SHA:0:7}"
+            range=("$last..$GITHUB_SHA")
+          else
+            merges="no green nightly in 30 days; the last 30 merges:"
+            range=(-30 "$GITHUB_SHA")
+          fi
+          {
+            echo "Run: $RUN_URL"
+            echo "holdout commit: $COMMIT"
+            echo
+            echo "Ratchet (failing rows that are not in .github/holdout_known_failures.txt):"
+            echo '```'
+            cat "$RUNNER_TEMP/ratchet.txt" 2>/dev/null || echo "not checked"
+            echo '```'
+            echo
+            echo "Completeness:"
+            echo '```'
+            cat "$RUNNER_TEMP/complete.txt" 2>/dev/null || echo "not checked"
+            echo '```'
+            echo
+            echo "Jobs that did not succeed:"
+            awk -F'\t' '$1 != "success" && $1 != "skipped" { print "- " $2 ": " $1 }' "$RUNNER_TEMP/jobs.txt"
+            echo
+            echo "$merges"
+            for c in $(git rev-list --first-parent "${range[@]}"); do
+              s=$(git log -1 --format=%s "$c")
+              if [[ $s =~ ^Merge\ pull\ request\ (#[0-9]+) ]]; then
+                s="${BASH_REMATCH[1]} $(git log -1 --format=%b "$c" | sed '/^[[:space:]]*$/d' | head -1)"
+              fi
+              echo "- ${c:0:7} $s"
+            done
+          } >"$RUNNER_TEMP/issue.md"
+          if [ "$DRILL" = true ]; then title="Holdout drill failed"; else title="Nightly Holdout failed"; fi
+          title="$title $(date -u +%F)"
+          if gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 200 --json title --jq '.[].title' | grep -qxF "$title"; then
+            echo "Issue \"$title\" is already open (re-run); not opening another."
+            exit 0
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/issue.md"
+
+      - name: Close the failure issues after a green full run on main
+        if: >-
+          ${{ !cancelled() && env.ON_MAIN == 'true' && steps.jobs.outputs.complete == 'true' && steps.jobs.outputs.ok == 'true' &&
+          steps.complete.outputs.ok == 'true' && steps.ratchet.outputs.ok == 'true' }}
+        run: |
+          gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 200 --json number,title \
+            --jq '.[] | select(.title | startswith("Nightly Holdout failed")) | .number' |
+            while read -r n; do
+              gh issue close "$n" --repo "$GITHUB_REPOSITORY" --comment "Closed: a full Holdout run on main has no new failing row: $RUN_URL"
+            done
+
+      - name: Verdict
+        if: always() && env.FAST != 'true' && env.MERGE_GROUP != 'true'
+        env:
+          JOBS_OK: ${{ steps.jobs.outputs.ok }}
+          NEEDS_COMPLETE: ${{ steps.jobs.outputs.complete }}
+          COMPLETE_OK: ${{ steps.complete.outputs.ok }}
+          RATCHET_OK: ${{ steps.ratchet.outputs.ok }}
+        run: |
+          if [ "$JOBS_OK" != true ]; then echo "Holdout acceptance: a job this run needs did not succeed."; exit 1; fi
+          if [ "$NEEDS_COMPLETE" = true ] && [ "$COMPLETE_OK" != true ]; then echo "Holdout acceptance: the shards did not run exactly the full suite."; exit 1; fi
+          if [ "$NEEDS_COMPLETE" = true ] && [ "$RATCHET_OK" != true ]; then echo "Holdout acceptance: a row failed that is not in .github/holdout_known_failures.txt."; exit 1; fi
+          echo "Holdout acceptance: green."

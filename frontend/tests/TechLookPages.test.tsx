@@ -1,0 +1,80 @@
+// Tech-look quick fixes (design review, 2026-11-29): the pages they touch, against stubbed APIs.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { renderWithQuery as render } from "./withQuery";
+import { api } from "../src/api/client";
+import { ArgusFlow } from "../src/pages/ArgusFlow";
+import { AgentScreen } from "./AgentScreen";
+import { PanelHost } from "./PanelHost";
+import { ReviewControls } from "../src/components/ReviewControls";
+import * as reviewer from "../src/lib/reviewer";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const flow = (schema_choice: unknown) => ({
+  flow_id: "f1", step: 4, run_id: null, companies: [], rows: [], files: [], identity_run_id: null, identity: null, schema_choice,
+  settings: {}, repeat: {}, repeat_rows: [], source: "upload", reporting_year: 2025,
+});
+
+describe("Argus flow head (F1, app-layout-linear slice 5)", () => {
+  // The page title is no longer the chosen schema's name: the head reads the page's name only (Steffen 2026-12-22).
+  it("names the page whether or not a schema is chosen", async () => {
+    vi.spyOn(api, "getArgusFlow").mockResolvedValue(flow({ kind: "schema", schema_id: "sch_capex", version: 1 }) as never);
+    vi.spyOn(api, "getSchema").mockResolvedValue({ name: "Transition capex facts" } as never);
+    render(<ArgusFlow flowId="f1" param="1" />);
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Companies");
+  });
+
+  it("keeps the same head while no schema is chosen", async () => {
+    vi.spyOn(api, "getArgusFlow").mockResolvedValue(flow(null) as never);
+    render(<ArgusFlow flowId="f1" param="1" />);
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Companies");
+  });
+});
+
+describe("Agent empty state (F10)", () => {
+  it("offers example questions that fill the composer", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }))));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
+    render(<AgentScreen />);
+    const q = await screen.findByRole("button", { name: /What are the ten largest holdings in our DAX portfolio/ });
+    fireEvent.click(q);
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("What are the ten largest holdings in our DAX portfolio?");
+  });
+
+  it("names the panes Steps and Sources and says what they will show before the first question (AC-20)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }))));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
+    render(<AgentScreen />);
+    expect((await screen.findByRole("tabpanel", { name: "Steps" })).textContent).toContain("The steps and sources of an answer show up here.");
+    expect(screen.getByRole("tabpanel", { name: "Sources" })).toBeTruthy();
+  });
+});
+
+describe("Review controls (F2, F11, F12)", () => {
+  it("puts Review, History, comment and the extra link in one quiet row, and names the document type", async () => {
+    vi.spyOn(reviewer, "useMe").mockReturnValue({ user_id: "a1", name: "a1", role: "approver" } as never);
+    vi.spyOn(api, "getItemContext").mockResolvedValue({
+      etag: "e", blind: false, decisions: [{ decision: "approve", role: "analyst", decided_at: "2026-11-29T09:05:00", step: "first" }],
+      evidence: [{ doc_type: "10-K", quote: "q", page: 3, page_text: null, company_id: null, source_filename: null }],
+      documents: [{ doc_id: "d1", doc_type: "10-K", title: "RWE report", pages: 12 }],
+      failed_checks: [], route_reasons: [], field_definition: null, value: null, confidence: null,
+    } as never);
+    const { container } = render(
+      <ReviewControls runId="r1" itemKey="k1" item={{ kind: "value", state: "pending", escalated: false, decision: null }} onDone={() => {}} onOpenSource={() => {}} extra={<a href="#/x">How was this found?</a>} />,
+    );
+    const quiet = container.querySelector(".review-quiet")!;
+    expect(Array.from(quiet.children).map((c) => c.textContent)).toEqual(["Review", "History", "Add a comment", "How was this found?"]);
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await waitFor(() => expect(screen.getByText(/"q"/).textContent).toContain("[Annual report (SEC 10-K)]"));
+    expect(screen.getByRole("option", { name: /RWE report \[Annual report \(SEC 10-K\)\]/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(await screen.findByText(/29 Nov 2026, 09:05/)).toBeTruthy();
+  });
+});

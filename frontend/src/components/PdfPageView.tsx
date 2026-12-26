@@ -1,0 +1,115 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { api } from "../api/client";
+import type { PageBox } from "../types";
+import { ZOOM } from "../lib/pageZoom";
+import { FileImg } from "./FileLink";
+import "../styles/pdfPageView.css";
+
+const MAX_THUMBS = 20;
+const BOX_DELAY_MS = 300;
+const FIT_MAX = 400;
+
+/** The page numbers of the thumbnail strip: ascending, no duplicates, at most 20. */
+const stripPages = (thumbs: number[]) => [...new Set(thumbs)].sort((a, b) => a - b).slice(0, MAX_THUMBS);
+
+/** The boxes around `mark` on the page, asked 300 ms after `mark` or `page` last changed; null until answered. */
+function useBoxes(rawUrl: string, page: number, mark: string | undefined): PageBox[] | null {
+  const [boxes, setBoxes] = useState<PageBox[] | null>(null);
+  useEffect(() => {
+    setBoxes(null);
+    if (!mark?.trim()) return;
+    let live = true; // an answer for an older mark or page is dropped
+    const timer = setTimeout(() => {
+      api.documentPageBoxes(rawUrl, page, mark).then((r) => live && setBoxes(r.boxes), () => live && setBoxes([]));
+    }, BOX_DELAY_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [rawUrl, page, mark]);
+  return boxes;
+}
+
+/** Whether two boxes stand in the same line of the page. */
+const sameLine = (a: PageBox, b: PageBox): boolean => a.t < b.b && b.t < a.b;
+
+/** A PDF page as an image with the marked text boxed on it, page arrows, zoom and a strip of thumbnails
+ * (spec walkthrough-pages, item 12). The page and the zoom belong to the caller. */
+export function PdfPageView({ rawUrl, page, pages, onPage, zoom, onZoom, mark, value, fitMark = false, onNoPage, thumbs = [] }: {
+  rawUrl: string;
+  page: number;
+  /** The page count, null while unknown. */
+  pages: number | null;
+  onPage: (page: number) => void;
+  zoom: number;
+  onZoom: (zoom: number) => void;
+  mark?: string;
+  /** The number inside `mark` that the reader checks: it gets a stronger box than its line. */
+  value?: string;
+  /** Opens at the zoom where the marked line, with room for its row's name, fills the width: for a window much narrower than a page. */
+  fitMark?: boolean;
+  /** The page image could not be loaded. */
+  onNoPage?: () => void;
+  thumbs?: number[];
+}) {
+  const boxes = useBoxes(rawUrl, page, mark);
+  // The number can stand on the page more than once: only the one in the marked line counts.
+  const valueBoxes = (useBoxes(rawUrl, page, value) ?? []).filter((v) => boxes?.some((b) => sameLine(b, v)));
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => setLoaded(false), [rawUrl, page]);
+  // The marked line comes into the middle of the page window, which scrolls inside itself.
+  const pane = useRef<HTMLDivElement>(null);
+  const line = loaded && boxes?.[0] ? boxes.filter((b) => sameLine(b, boxes[0])) : [];
+  const [top, left, right] = [line[0]?.t, Math.min(...line.map((b) => b.l)), Math.max(...line.map((b) => b.r))];
+  useEffect(() => {
+    const el = pane.current;
+    if (!el || top === undefined) return;
+    el.scrollTop = Math.max(0, top * el.scrollHeight - el.clientHeight / 2);
+    el.scrollLeft = Math.max(0, right * el.scrollWidth - el.clientWidth * 0.95); // the row's name stands left of its numbers
+  }, [top, right, zoom]);
+  const zoomTo = useRef(onZoom);
+  zoomTo.current = onZoom;
+  useEffect(() => {
+    if (fitMark && top !== undefined) zoomTo.current(Math.min(FIT_MAX, Math.max(100, Math.round(6 / (right - left)) * 10)));
+  }, [fitMark, top, left, right]);
+  const last = pages ?? Infinity;
+  // Arrows turn the page while focus is on the viewer or in it, but not while someone types in a field.
+  const onKey = (e: KeyboardEvent<HTMLElement>) => {
+    if ((e.target as HTMLElement).tagName === "INPUT" || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    const to = page + (e.key === "ArrowRight" ? 1 : -1);
+    if (to >= 1 && to <= last) onPage(to);
+  };
+  return (
+    <section className="pdf-view" tabIndex={0} aria-label="Page viewer" onKeyDown={onKey}>
+      <div className="toolbar source-pagebar">
+        <button type="button" className="secondary" aria-label="Previous page" disabled={page <= 1} onClick={() => onPage(page - 1)}>‹</button>
+        <span className="source-pagebar-page">p. {page}{pages != null ? ` / ${pages}` : ""}</span>
+        <button type="button" className="secondary" aria-label="Next page" disabled={page >= last} onClick={() => onPage(page + 1)}>›</button>
+        <span className="argus-source-zoom">
+          <button type="button" className="secondary" aria-label="Zoom out" disabled={zoom <= ZOOM.min} onClick={() => onZoom(Math.min(ZOOM.max, Math.max(ZOOM.min, zoom - ZOOM.step)))}>−</button>
+          <span aria-live="polite">{zoom} %</span>
+          <button type="button" className="secondary" aria-label="Zoom in" disabled={zoom >= ZOOM.max} onClick={() => onZoom(Math.min(ZOOM.max, zoom + ZOOM.step))}>+</button>
+        </span>
+      </div>
+      {boxes?.length === 0 && <p className="muted">The text could not be located on this page image.</p>}
+      <div ref={pane} className="source-page pdf-view-page">
+        <div className="source-page-sheet" style={{ width: `${zoom}%` }}>
+          <FileImg url={api.documentPageUrl(rawUrl, page)} alt={`Page ${page}`} className="source-page-img" onLoad={() => setLoaded(true)} onError={onNoPage} />
+          {loaded && [...(boxes ?? []), ...valueBoxes].map((b, i) => (
+            <div key={i} aria-hidden="true" className={`source-page-box${valueBoxes.length === 0 ? "" : valueBoxes.includes(b) ? " is-value" : " is-line"}`}
+              style={{ left: `${b.l * 100}%`, top: `${b.t * 100}%`, width: `${(b.r - b.l) * 100}%`, height: `${(b.b - b.t) * 100}%` }} />
+          ))}
+        </div>
+      </div>
+      {thumbs.length > 0 && (
+        <div className="pdf-view-strip">
+          {stripPages(thumbs).map((n) => (
+            <button key={n} type="button" className="secondary" aria-label={`Page ${n}`} aria-current={n === page ? "page" : undefined} onClick={() => onPage(n)}>
+              <FileImg url={api.documentPageUrl(rawUrl, n, "thumb")} alt={`Page ${n}`} lazy />
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

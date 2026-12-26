@@ -1,0 +1,15 @@
+/* The Benchmarks page (spec provider-benchmark, slice 2: the list, and one benchmark's four steps) and the dialogs that draft a schema from a document. */
+.defs-new { display: grid; gap: 12px; }
+.defs-bench .step-tabs { margin: 16px 0 12px; }
+.defs-bench dd, .defs-bench p { max-width: 60ch; }
+.defs-bench-list, .defs-bench { min-width: 0; }
+.defs-bench-back { display: inline-flex; align-items: center; min-height: 44px; }
+.defs-bench .setup-chain { margin: 8px 0 16px; }
+.defs-bench .setup-chain-item { white-space: nowrap; }
+.defs-bench .row-actions { flex-wrap: wrap; justify-content: flex-start; white-space: normal; } /* the global rule is flex-end + nowrap: at 390 px it clipped the link left of the card */
+.defs-bench-step { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.defs-bench-form, .defs-bench-new { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.defs-bench-new { margin: 12px 0; }
+.defs-bench table input[type="number"] { width: 6.5em; }
+.defs-bench .table-wrap { max-width: 100%; overflow-x: auto; }
+@media (max-width: 600px) { .defs-bench-form .field-label, .defs-bench-new .field-label { flex: 1 1 100%; } }

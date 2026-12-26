@@ -1,0 +1,28 @@
+/* The company page's Ledger tab (spec company-page): one line per topic (`.wb-fold`), its tables like the page's own (.co-table). */
+.ledger { min-width: 0; overflow-wrap: anywhere; }
+.ledger [hidden] { display: none; }
+.ledger .wb-fold-body { --scroll-h: 380px; container: overview / inline-size; font-size: 14px; }
+.ledger :is(th, td) { overflow-wrap: normal; } /* a narrow table scrolls sideways instead of breaking its words */
+.ledger-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 12px; }
+.app-main .wb-page .ledger-all { height: 32px; min-width: 88px; padding: 0 10px; border: 1px solid var(--arp-ghostEdge); border-radius: var(--r-sm); background: none; color: var(--arp-ink); font-size: var(--text-control); }
+.ledger-missing { margin: 12px 0; font-size: 13px; }
+.ledger-section h3 { margin: var(--s-4) 0 var(--s-2); font-size: var(--text-sm); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+/* An indicator is a whole question: it wraps, so Period and Value stay on screen (F4-11). */
+.ledger-transition td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 12rem; }
+.ledger-transition th:not(:first-child), .ledger-transition td:not(:first-child) { white-space: nowrap; }
+.ledger-exposures .data-table { min-width: 640px; }
+.ledger-exposures :is(th, td) { white-space: nowrap; }
+.ledger-list { margin: 0; padding-left: var(--s-4); }
+.ledger-mark { margin-left: var(--s-1_5); padding: 0 var(--s-1_5); border: 1px solid var(--panel-border); border-radius: var(--r-sm); color: var(--muted); font-size: var(--text-xs); }
+.wb-page .ledger-section h3 { margin: 12px 0 4px; font: 11px var(--font-mono); letter-spacing: 0.06em; }
+.wb-page :is(.ledger, .transition-check) .table-wrap { margin: 0; }
+.wb-page :is(.ledger, .transition-check) .data-table { font-size: 14px; }
+.wb-page :is(.ledger, .transition-check) .data-table :is(th, td) { padding: 6px 10px 6px 0; }
+.wb-page :is(.ledger, .transition-check) .data-table tbody th { border-bottom: 1px solid var(--arp-line); background: none; color: var(--arp-ink); font: inherit; letter-spacing: 0; text-align: left; text-transform: none; white-space: nowrap; }
+.wb-page :is(.ledger, .transition-check) .data-table td .mono, .wb-page :is(.ledger, .transition-check) .data-table td.mono { font: inherit; font-variant-numeric: tabular-nums; }
+.wb-page .transition-check { margin: 0; padding: 0; }
+.wb-page .transition-check :is(h3, h4) { margin: 12px 0 4px; font: 500 16px/1.3 var(--font-display); }
+.wb-page .transition-check h4 { font-size: 14px; }
+.wb-page .transition-check p { margin: 0 0 4px; font-size: 14px; }
+.wb-page .transition-check .banner { margin: 8px 0; padding: 8px 12px; }
+.wb-page .transition-check .table-wrap { margin-bottom: 12px; }

@@ -1,0 +1,725 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  merge_group:  # the merge queue: each queued PR is tested on top of main plus the PRs ahead of it
+  schedule:
+    - cron: "47 4 * * *"  # nightly full run on main, the only main run of Python 3.12/3.14
+  workflow_dispatch:  # a full run by hand, e.g. Retrieval recall on main as a spec's merge-base comparison
+
+# A push to a PR cancels that PR's older CI run. On main the running run always finishes (Main guard needs it),
+# but only the newest waiting push queues behind it: older waiting main runs are dropped, so a burst of merges
+# does not fill the runner queue. A red main run can then cover several merges.
+# Each merge-queue entry has its own group (its gh-readonly-queue ref) and is never cancelled by this setting: the queue
+# starts and drops its runs itself, and a shared group would let the main group below replace a waiting entry.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'merge_group' && format('mq-{0}', github.ref) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # On a PR and in a merge-queue run, the jobs below skip when the change reads nothing they need (rules:
+  # .github/scripts/ci_changes.py; in the queue the diff runs from the group's base sha, so it covers this PR and every
+  # entry ahead of it). A skipped job reports success under its own name, so required
+  # checks pass. Push to main runs everything.
+  # If this job is skipped or fails, its outputs are empty (not 'false'), so every job runs.
+  changes:
+    name: Changed areas
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'  # skipped on push: empty outputs, so every job runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.areas.outputs.backend }}
+      frontend: ${{ steps.areas.outputs.frontend }}
+      app: ${{ steps.areas.outputs.app }}
+      images: ${{ steps.areas.outputs.images }}
+      sandbox_node: ${{ steps.areas.outputs.sandbox_node }}
+      pyversions: ${{ steps.areas.outputs.pyversions }}
+      journeys: ${{ steps.areas.outputs.journeys }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2  # a PR checks out its merge commit; parent 1 is the base (a queue entry fetches the group's base sha below)
+
+      - name: Self-test the path rules
+        run: python3 .github/scripts/ci_changes.py --selftest
+
+      # A queue entry builds on main plus the entries ahead of it. Diffing from the group's base sha covers all of them,
+      # so the result does not depend on the queue's merge method (rebase would hide earlier commits from HEAD^1).
+      - name: Fetch the merge group's base
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+
+      - name: Pick the jobs
+        id: areas
+        env:
+          CI_DIFF_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          python3 .github/scripts/ci_changes.py >>"$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+  # The suite runs as BACKEND_SHARDS jobs `Backend shard K/N` (spec holdout-faster-runs, slice 3); the job
+  # `Backend (lint + tests)` (the required check) checks they ran every collected test once and owns diff coverage.
+  backend-shard:
+    name: Backend shard ${{ matrix.part }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
+    runs-on: ubuntu-24.04  # playwright --with-deps fails on 26.04 images (apt font packages)
+    timeout-minutes: 40  # a part takes 10-24 min; a hung test would otherwise hold the job for 6 hours (pytest-timeout names it after 5 min)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/4", "2/4", "3/4", "4/4"]  # keep in step with BACKEND_SHARDS in the job below
+    defaults:
+      run:
+        working-directory: backend
+    # A Postgres+pgvector service container so the real-instance
+    # integration suites run in CI instead of skipping.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: arp
+          POSTGRES_PASSWORD: arp
+          POSTGRES_DB: arp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      ARP_TEST_POSTGRES_DSN: postgresql+psycopg://arp:arp@localhost:5432/arp_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python and the backend
+        id: install
+        uses: ./.github/actions/backend-env
+
+      - name: Private NLTK data (nltk >= 3.10.4 refuses shared dirs)
+        run: . "$GITHUB_WORKSPACE/.github/scripts/private_nltk_data.sh"
+
+      # The browser download only; its system packages still install below.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.install.outputs.playwright }}
+
+      - name: Install Chromium (HTML deck fit checks)
+        run: python -m playwright install --with-deps chromium
+
+      # Checks that do not depend on the part run once, in part 1.
+      - name: Ruff lint
+        if: matrix.part == '1/4'
+        run: ruff check .
+
+      - name: Dead code check (vulture)
+        if: matrix.part == '1/4'
+        run: vulture
+
+      - name: API contract snapshot up to date
+        if: matrix.part == '1/4'
+        run: python scripts/export_openapi.py --check
+
+      # tests/conftest.py runs part K of the collected node ids (whole modules, balanced by tests/shard_weights.json)
+      # and writes part.txt, collected.txt, ran.txt and seconds.txt here. Four xdist workers per part, each on its own
+      # database (arp_test_gw0..3); `loadfile` keeps a module's tests in one worker, in file order.
+      - name: Pytest (part ${{ matrix.part }})
+        env:
+          ARP_TEST_SHARD: ${{ matrix.part }}
+          ARP_TEST_IDS_DIR: ${{ runner.temp }}/shard
+          COVERAGE_FILE: ${{ runner.temp }}/shard/coverage.db
+        run: |
+          mkdir -p "$ARP_TEST_IDS_DIR"
+          pytest -q -n 4 --dist loadfile --cov=arp --cov-report=
+
+      - name: Hand the part to the aggregate job
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-shard-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/shard
+          retention-days: 3
+
+  backend:
+    name: Backend (lint + tests)
+    needs: [changes, backend-shard]
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BACKEND_SHARDS: 4
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0  # diff-cover compares with the base branch
+
+      # `main` need not be merged into a PR, except one that adds or changes an Alembic revision when main gained a
+      # revision since the PR branched: two of those merged side
+      # by side make two heads. Checked against main as it is now; after main moves, re-run this job or merge main in.
+      # PR run only: a queue entry is built on main already.
+      - name: Migration PRs contain main
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/migration_sync.py" --selftest
+          git fetch --no-tags origin main
+          python3 "$GITHUB_WORKSPACE/.github/scripts/migration_sync.py" origin/main "$HEAD_SHA"
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: backend-shard-*
+          path: ${{ runner.temp }}/shards
+
+      - name: All shards green
+        env:
+          RESULT: ${{ needs.backend-shard.result }}
+        run: |
+          if [ "$RESULT" != success ]; then echo "backend shards: $RESULT (see the red Backend shard job)"; exit 1; fi
+
+      - name: Every collected test ran once
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/backend_shards.py" --selftest >/dev/null
+          python3 "$GITHUB_WORKSPACE/.github/scripts/backend_shards.py" "$RUNNER_TEMP/shards" "$BACKEND_SHARDS" \
+            --weights "$RUNNER_TEMP/shard_weights.json"
+
+      # Seconds per test module from this run: copy to backend/tests/shard_weights.json when the parts drift apart.
+      - name: Keep this run's module seconds
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-weights
+          path: ${{ runner.temp }}/shard_weights.json
+          retention-days: 7
+
+      - name: Combine coverage
+        run: |
+          pip install -q "coverage[toml]>=7,<8" "diff-cover>=10.0,<11.0"
+          coverage combine "$RUNNER_TEMP"/shards/*/coverage.db
+          coverage xml -o coverage.xml
+
+      # Lines this PR adds or changes must be >= 80% covered; untouched code doesn't count. PR run only: a queue run
+      # has no base_ref, and the PR run already checked the same lines.
+      - name: Diff coverage (changed lines >= 80%)
+        if: github.event_name == 'pull_request'
+        run: diff-cover coverage.xml --compare-branch=origin/${{ github.base_ref }} --fail-under=80
+
+  # The corporate Jupyter runs Python 3.14 (3.12 as fallback, the newest pgserver supports); the jobs above stay on 3.11.
+  # Tests only: lint, dead code, contract and coverage do not depend on the version. On a PR they run only when the
+  # dependencies or this file change (`pyversions`); on main only in the nightly scheduled run, not on every merge
+  # (40-65 min each; 3.11 still runs on every merge). A nightly break shows as a red scheduled CI run.
+  backend-python:
+    name: Backend tests (Python ${{ matrix.python }})
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.backend != 'false' && needs.changes.outputs.pyversions != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75  # the whole suite takes about 47 min
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: arp
+          POSTGRES_PASSWORD: arp
+          POSTGRES_DB: arp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      ARP_TEST_POSTGRES_DSN: postgresql+psycopg://arp:arp@localhost:5432/arp_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: "pip"
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend package (dev extras)
+        run: pip install -e ".[all,dev,postgres,emerging_themes]"
+
+      - name: Private NLTK data (nltk >= 3.10.4 refuses shared dirs)
+        run: . "$GITHUB_WORKSPACE/.github/scripts/private_nltk_data.sh"
+
+      - name: Install Chromium (HTML deck fit checks)
+        run: python -m playwright install --with-deps chromium
+
+      - name: Pytest
+        run: pytest -q -n 4 --dist loadfile
+
+  frontend:
+    name: Frontend (build + lint)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0  # diff-cover compares with the base branch
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      # DESIGN.md format check (Google's design.md spec). The CLI exits 1 on token errors but only warns when the
+      # front matter is not valid YAML (a finding with no rule and no path), so that fails here too.
+      - name: DESIGN.md lint
+        run: |
+          npx -y @google/design.md@0.4.0 lint ../DESIGN.md > "$RUNNER_TEMP/design-lint.json" || { cat "$RUNNER_TEMP/design-lint.json"; exit 1; }
+          node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const bad = r.findings.filter((f) => !f.rule && !f.path); if (bad.length) { console.error(bad); process.exit(1); } console.log(r.summary);' "$RUNNER_TEMP/design-lint.json"
+
+      - name: Dead code check (knip)
+        run: npm run dead-code:check
+
+      # Production mode, files only: tests are not entry points, so a file that only a test reaches counts as unused; lib/palette.ts is ignored in knip.json because a test pins it.
+      - name: Dead code check (knip, production mode)
+        run: npm run dead-code:production
+
+      # schema.gen.ts must match the committed openapi.json; contract.ts then type-checks against it.
+      - name: Generated API types up to date
+        run: npm run gen:api && git diff --exit-code -- src/api/schema.gen.ts
+
+      - name: Typecheck + build
+        run: npm run build
+
+      - name: Test (with coverage)
+        run: npm run test:coverage
+
+      # shortcut: node only reports files a test imports, so a never-imported file (every .tsx
+      # page today) is not gated; revisit once components get render tests.
+      - name: Diff coverage (changed lines >= 80%)
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        run: |
+          sed 's|^SF:|SF:frontend/|' frontend/lcov.info > lcov.info
+          pipx run --spec 'diff-cover>=10.0,<11.0' diff-cover lcov.info --compare-branch=origin/${{ github.base_ref }} --fail-under=80
+
+  # Browser flow tests against the slim app stack (API + built frontend + Postgres, demo data).
+  # The holdout acceptance tests and the evaluator agent reuse the same stack.
+  e2e:
+    name: E2E (browser)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
+    runs-on: ubuntu-24.04  # playwright --with-deps fails on 26.04 images (apt font packages)
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: arp
+          POSTGRES_PASSWORD: arp
+          POSTGRES_DB: arp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python and the backend
+        uses: ./.github/actions/backend-env
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend and Chromium
+        run: |
+          . .github/scripts/private_nltk_data.sh
+          (cd frontend && npm ci)
+          python -m playwright install --with-deps chromium
+
+      # Tier B of the sandbox (Deno + Pyodide); the version must equal sandbox/py/versions.json, else the proxy exits.
+      - uses: denoland/setup-deno@e95548e56dfa95d4e1a28d6f422fafe75c4c26fb # v2.0.3
+        with:
+          deno-version: "2.5.6"
+
+      - name: Start the app stack
+        run: bash backend/scripts/e2e_stack.sh up
+
+      - name: Sandbox tests (sandbox/)
+        working-directory: sandbox
+        run: |
+          npm test
+          ARP_SANDBOX_BACKEND=node ARP_SANDBOX_PYTHON=/usr/bin/python3 node --test test/node*.test.mjs
+
+      # A few browser tests reuse unit-test fixtures that take the `pg` fixture, which empties its tables for each test;
+      # they get a database of their own, so the running stack's arp_test is not touched.
+      - name: Browser tests
+        working-directory: backend
+        env:
+          ARP_E2E_URL: http://localhost:5173
+          ARP_TEST_POSTGRES_DSN: postgresql+psycopg://arp:arp@localhost:5432/arp_e2e_fixtures
+        run: |
+          python -c "import psycopg; c = psycopg.connect('postgresql://arp:arp@localhost:5432/arp_test', autocommit=True); c.execute('CREATE DATABASE arp_e2e_fixtures')"
+          pytest -q -m e2e tests/e2e
+
+      - name: Stack logs on failure
+        if: failure()
+        run: tail -n 50 "${TMPDIR:-/tmp}"/arp-e2e/*.log
+
+  # The sandbox's `node` backend (spec hardened-execution-sandbox, Slice 4, AC-88): the stack on a host without Deno,
+  # Pyodide vendored by `node fetch_pyodide.mjs`, one Python exploration, then `down` with no worker left.
+  sandbox-node:
+    name: Sandbox (node backend)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.sandbox_node != 'false' }}
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: arp
+          POSTGRES_PASSWORD: arp
+          POSTGRES_DB: arp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      ARP_SANDBOX_BACKEND: node
+      ARP_SANDBOX_PYTHON: /usr/bin/python3
+      ARP_STANDINS_DIR: /tmp/arp-node-standins
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install backend and frontend
+        run: |
+          (cd backend && pip install -e ".[all,dev,postgres,emerging_themes]")
+          . .github/scripts/private_nltk_data.sh
+          (cd frontend && npm ci)
+
+      - name: No Deno, no vendored Pyodide
+        run: |
+          if command -v deno; then echo "deno must not be on PATH in this job" >&2; exit 1; fi
+          test ! -e sandbox/py/pyodide
+
+      - name: Start the app stack (node backend)
+        run: bash backend/scripts/e2e_stack.sh up
+
+      - name: Python exploration, then down
+        working-directory: backend
+        env:
+          ARP_E2E_URL: http://localhost:5173
+        run: pytest -q -m e2e tests/e2e/test_sandbox_node_stack.py
+
+      - name: Stack logs on failure
+        if: failure()
+        run: tail -n 50 "${TMPDIR:-/tmp}"/arp-e2e/*.log
+
+  # --- Corporate Readiness Plan, Phase 0 (docs/CORPORATE_READINESS_PLAN.md) ---
+
+  # Recall of the committed retrieval gold set (spec retrieval-gold-set-and-question-queries). Default settings
+  # (hybrid on, rerank off), no model calls, no API key. The floor is main's recall@12 when this shipped minus
+  # 0.02 (0.721 with hybrid, context headers and small-to-big on); raise it by hand when retrieval gets better.
+  retrieval-recall:
+    name: Retrieval recall
+    needs: changes
+    # Nightly on main (that run also saves the cache every PR can restore), and on a PR only with the label
+    # run-recall, set before the push (a re-run keeps the labels of the original event), or by hand (Actions → CI →
+    # Run workflow). 36 min, so not on every PR.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'run-recall')) }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:  # the arp CLI needs its system of record; hybrid retrieval caches embeddings there
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: arp
+          POSTGRES_PASSWORD: arp
+          POSTGRES_DB: arp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      ARP_POSTGRES_DSN: postgresql+psycopg://arp:arp@localhost:5432/arp_test
+      FASTEMBED_CACHE_PATH: /home/runner/.cache/huggingface/fastembed  # default is $TMPDIR, outside the cache
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend package
+        run: |
+          pip install -e ".[all,postgres]"
+          # pyproject only has ranges: key the cache on what resolved, since parses and embeddings depend on it
+          pip show docling docling-core docling-ibm-models fastembed onnxruntime tokenizers \
+            | grep -E '^(Name|Version):' >.retrieval-cache-deps.txt
+          # the only model this CPU job embeds with; the cache holds its vectors
+          python -c "from arp.core.model_registry import entry, model_header; print(model_header(entry('embed')))" \
+            >.retrieval-embed-model.txt
+
+      - name: Private NLTK data (nltk >= 3.10.4 refuses shared dirs)
+        run: . "$GITHUB_WORKSPACE/.github/scripts/private_nltk_data.sh"
+
+      # Everything cached is a function of the key's files (documents, parser and embedding library versions as
+      # installed, embed model), so a hit is never re-saved and a key exists once per content, not once per racing job. No
+      # restore-keys: embeddings are keyed on chunk offsets, not parser version, so an older cache could skew recall.
+      - name: Restore gold-set PDFs, models and parses
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            backend/tests/golden/retrieval/documents
+            backend/.document_store
+            ~/.cache/huggingface
+          key: retrieval-recall-${{ hashFiles('backend/tests/golden/retrieval/documents.json', 'backend/pyproject.toml', 'backend/.retrieval-cache-deps.txt', 'backend/arp/ingestion/local_files.py', 'backend/.retrieval-embed-model.txt') }}
+
+      - name: Run the retrieval gold set
+        run: |
+          set -o pipefail
+          arp db init-postgres
+          pg=postgresql://arp:arp@localhost:5432/arp_test
+          # the service database starts empty each run: carry the hybrid embeddings over in the cache
+          if [ -f .document_store/chunk_embeddings.csv ]; then
+            psql "$pg" -qc "\copy chunk_embeddings from '.document_store/chunk_embeddings.csv' csv"
+          fi
+          arp golden-set retrieval --cases tests/golden/retrieval/cases.json --min-recall 0.701 \
+            --timings-out ../perf-report/evidence.json | tee -a "$GITHUB_STEP_SUMMARY"
+          psql "$pg" -qc "\copy chunk_embeddings to '.document_store/chunk_embeddings.csv' csv"
+
+      # Time per field (spec evidence-speed): report only, a slow run never fails the job; the budget is 150 ms.
+      # The perf-harness nightly reads perf-report/*.json.
+      - name: Report evidence timing
+        if: ${{ !cancelled() && hashFiles('perf-report/evidence.json') != '' }}
+        run: |
+          python -c "import json; t = json.load(open('../perf-report/evidence.json')); print(f\"Evidence timing: pass 2 median {t['pass2_median_ms']} ms per field (budget {t['budget_pass2_median_ms']} ms)\")" \
+            >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Upload evidence timing
+        if: ${{ !cancelled() && hashFiles('perf-report/evidence.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-report-evidence
+          path: perf-report/evidence.json
+          retention-days: 14
+
+      - name: Save gold-set PDFs, models and parses
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            backend/tests/golden/retrieval/documents
+            backend/.document_store
+            ~/.cache/huggingface
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    if: github.event_name != 'merge_group'  # the action has no merge_group mode; the PR run scanned the same diff
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  backend-supply-chain:
+    name: Backend dependency audit + SBOM
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend package
+        run: pip install -e ".[all,postgres,emerging_themes]"
+
+      - name: pip-audit
+        continue-on-error: ${{ github.event_name != 'pull_request' }}
+        run: |
+          pip install pip-audit
+          pip-audit $(grep -v '^[[:space:]]*#' ../.github/allowlists/pip-audit.txt | grep -v '^[[:space:]]*$' | awk '{print "--ignore-vuln " $1}')
+
+      # The corporate install resolves to constraints.txt, not to this CI environment: audit those pins too (about 1 minute).
+      - name: pip-audit (constraints.txt)
+        continue-on-error: ${{ github.event_name != 'pull_request' }}
+        run: |
+          pip-audit -r constraints.txt --no-deps --disable-pip $(grep -v '^[[:space:]]*#' ../.github/allowlists/pip-audit.txt | grep -v '^[[:space:]]*$' | awk '{print "--ignore-vuln " $1}')
+
+      - name: Generate SBOM (CycloneDX)
+        run: |
+          pip install cyclonedx-bom
+          cyclonedx-py environment -o sbom-backend.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-backend
+          path: backend/sbom-backend.json
+
+  frontend-supply-chain:
+    name: Frontend dependency audit + SBOM
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: npm audit
+        continue-on-error: ${{ github.event_name != 'pull_request' }}
+        run: npx --yes audit-ci@7.1.0 --config ../.github/allowlists/audit-ci.jsonc
+
+      - name: Generate SBOM (CycloneDX)
+        run: npm sbom --sbom-format cyclonedx > sbom-frontend.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-frontend
+          path: frontend/sbom-frontend.json
+
+  # --- Corporate Readiness Plan, Phase 1 ---
+
+  # Builds each image with BuildKit into a docker-format archive (Trivy reads that, not an OCI tar) and scans it: no Docker daemon is involved, so the same
+  # two steps run on a machine with only BuildKit (docs/DEPLOY_WITH_DOCKER.md). On a PR it runs only when a Dockerfile or
+  # the dependencies an image installs changed; a nightly scan of the published images (container-scan.yml) covers the rest.
+  container-scan:
+    name: Container image scan (Trivy)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.images != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build backend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: backend/Dockerfile
+          outputs: type=docker,dest=${{ runner.temp }}/arp-backend.tar
+          cache-from: type=gha,scope=backend-amd64
+          provenance: false
+
+      - name: Build frontend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          outputs: type=docker,dest=${{ runner.temp }}/arp-frontend.tar
+          cache-from: type=gha,scope=frontend-amd64
+          provenance: false
+
+      - name: Scan backend image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        continue-on-error: ${{ github.event_name != 'pull_request' }}
+        with:
+          input: ${{ runner.temp }}/arp-backend.tar
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+          scanners: vuln
+          exit-code: "1"
+          trivyignores: .github/allowlists/trivy.ignore
+
+      - name: Scan frontend image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        continue-on-error: ${{ github.event_name != 'pull_request' }}
+        with:
+          input: ${{ runner.temp }}/arp-frontend.tar
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+          scanners: vuln
+          exit-code: "1"
+          trivyignores: .github/allowlists/trivy.ignore

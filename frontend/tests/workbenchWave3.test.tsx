@@ -1,0 +1,201 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../src/api/client";
+import { savedApi } from "../src/lib/argusSaved";
+import { ListPane } from "../src/components/workbench/ListPane";
+import { PortfolioListPane } from "../src/components/workbench/PortfolioListPane";
+import { StewardIQList } from "../src/components/workbench/StewardIQList";
+import { cloneStudyIntoFlow, savedStudyLabel } from "../src/lib/argusStudyDraft";
+import { ArgusDocuments } from "../src/pages/ArgusDocuments";
+import { ArgusFlow } from "../src/pages/ArgusFlow";
+import { HomePage } from "../src/pages/Home";
+import type { ArgusDraft, ArgusFlow as Flow } from "../src/types";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function wrap(ui: React.ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+function makeFlow(overrides: Partial<Flow> = {}): Flow {
+  return {
+    flow_id: "flow-1",
+    step: 1,
+    companies: [
+      { company_id: "c1", name: "Acme Corp", ticker: "ACME", isin: null, lei: null, cik: null, entity_id: "e1", sector: "Energy", country: "DE" },
+      { company_id: "c2", name: "Beta AG", ticker: "BETA", isin: null, lei: null, cik: null, entity_id: "e2", sector: "Utilities", country: "DE" },
+    ],
+    rows: [
+      { company_id: "c1", name: "Acme Corp", ticker: "ACME", isin: null, lei: null, cik: null, entity_id: "e1", central_id: "1", sector: "Energy", country: "DE", problem: null, extracted_before: null, documents: 2, document_types: ["10-K"], identifiers: {}, master_identifiers: {} },
+      { company_id: "c2", name: "Beta AG", ticker: "BETA", isin: null, lei: null, cik: null, entity_id: "e2", central_id: "2", sector: "Utilities", country: "DE", problem: null, extracted_before: null, documents: 0, document_types: [], identifiers: {}, master_identifiers: {} },
+    ],
+    reporting_year: 2025,
+    source: "upload",
+    files: [
+      {
+        key: "up:c1:10k.pdf",
+        company_id: "c1",
+        company_name: "Acme Corp",
+        filename: "10k.pdf",
+        doc_type: "10-K",
+        year: 2025,
+        source: "upload",
+        passes: true,
+        check: "OK",
+        state: "kept",
+        content_key: "ck1",
+        duplicate_of: null,
+        raw_url: null,
+        page_url: null,
+        pages: 120,
+        reading: "parsed",
+      },
+    ],
+    schema_choice: null,
+    settings: { profile: "Standard", mode: "normal", overrides: {} },
+    repeat: {},
+    repeat_rows: [],
+    identity_run_id: null,
+    identity: null,
+    discovery: null,
+    run_id: null,
+    benchmark: null,
+    created_at: "2026-12-19T00:00:00Z",
+    updated_at: "2026-12-19T00:00:00Z",
+    ...overrides,
+  } as Flow;
+}
+
+describe("Wave 3 Left Panel proc-step guidance (no Done-when box, spec workbench-shell D2)", () => {
+  it("gives each screen one row with its name only, marks the open one, and has no Done-when footer in ListPane", () => {
+    render(<ListPane workspace="argus" hash="#/argus/runs" onPick={() => {}} />);
+    const pane = screen.getByRole("complementary", { name: "Argus View" });
+    expect(pane.querySelector(".wb-done-when")).toBeNull();
+    const current = within(pane).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page");
+    expect(current.map((a) => a.getAttribute("href"))).toEqual(["#/argus/runs"]);
+    for (const row of within(pane).getAllByRole("listitem")) expect(row.children).toHaveLength(1);
+  });
+
+  it("shows no Done-when footer in PortfolioListPane", async () => {
+    vi.spyOn(api, "listRuns").mockResolvedValue({ runs: [] } as never);
+    vi.spyOn(api, "listArgusFlows").mockResolvedValue({ flows: [] } as never);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+
+    const p = wrap(<PortfolioListPane hash="#/portfolios" onPick={() => {}} />);
+    expect(p.container.querySelector(".wb-done-when")).toBeNull();
+    cleanup();
+
+  });
+});
+
+describe("Wave 3 Saved Study to Editable Draft loader", () => {
+  it("formats readable study labels and counts the companies a loaded study brought", async () => {
+    const draft = {
+      flow_id: "study-prev",
+      companies: [{ company_id: "c1", name: "Acme Corp" }, { company_id: "c3", name: "Gamma SE" }],
+      schema_choice: { kind: "schema", schema_id: "transition_plan", version: 2, profile: null },
+      settings: { profile: "Max", mode: "max", overrides: {} },
+      run_id: "run-99",
+      created_at: "2026-10-01T09:30:00",
+    } as unknown as ArgusDraft;
+    expect(savedStudyLabel(draft)).toContain("Acme Corp");
+    expect(savedStudyLabel(draft)).toContain("transition plan");
+    expect(savedStudyLabel(draft)).toContain("run of 1 Oct 2026"); // no run or schema id in the list
+
+    expect(savedStudyLabel({ ...draft, name: "Utilities 2024" })).toBe("Utilities 2024");
+
+    // the server copies the study and adds each company once (backend/tests/test_argus_saved.py)
+    const merged = makeFlow({ companies: draft.companies as never, reporting_year: 2024 });
+    const client = { useStudy: vi.fn().mockResolvedValue(merged) };
+    const res = await cloneStudyIntoFlow("flow-1", [draft.companies[0]] as never, "study-prev", client);
+    expect(client.useStudy).toHaveBeenCalledWith("flow-1", "study-prev");
+    expect(res).toEqual({ flow: merged, addedCompanies: 1 });
+  });
+
+  it("renders Load saved study as draft in ArgusFlow Step 1 and loads chosen study", async () => {
+    const current = makeFlow({ flow_id: "flow-1" });
+    const prior = makeFlow({
+      flow_id: "flow-prior",
+      companies: [{ company_id: "c3", name: "Gamma SE", ticker: "GAM", isin: null, lei: null, cik: null, entity_id: "e3", sector: null, country: null }],
+      reporting_year: 2024,
+      run_id: "run-42",
+    });
+
+    vi.spyOn(api, "getArgusFlow").mockImplementation(async (id) => (id === "flow-prior" ? prior : current));
+    vi.spyOn(api, "listArgusFlows").mockResolvedValue({ flows: [current as unknown as ArgusDraft, prior as unknown as ArgusDraft] });
+    const use = vi.spyOn(savedApi, "useStudy").mockResolvedValue(makeFlow({ companies: [...current.companies, ...prior.companies], reporting_year: 2024 }));
+    vi.spyOn(api, "flowAssist").mockResolvedValue({ summary: "", actions: [] } as never);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ options: [] }), { status: 200 }));
+
+    wrap(<ArgusFlow flowId="flow-1" param="1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Earlier extraction" }));
+    const select = await screen.findByLabelText(/Load saved study as draft/i);
+    fireEvent.change(select, { target: { value: "flow-prior" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load draft" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Loaded study settings and 1 company into this draft/i)).toBeTruthy();
+    });
+    expect(use).toHaveBeenCalledWith("flow-1", "flow-prior");
+  });
+});
+
+describe("Wave 3 ArgusDocuments: documents by company & per-company PDF dropzone", () => {
+  it("lists each company and uploads a PDF dropped onto it", () => {
+    const flow = makeFlow();
+    const uploadSpy = vi.spyOn(api, "uploadFlowDocument").mockResolvedValue(flow);
+    const act = vi.fn((fn: () => Promise<Flow | void>) => {
+      void fn();
+    });
+
+    render(<ArgusDocuments flow={flow} busy={false} act={act} refresh={() => {}} />);
+
+    expect(screen.getByRole("rowgroup", { name: "Documents of Acme Corp" })).toBeTruthy();
+    const beta = screen.getByRole("rowgroup", { name: "Documents of Beta AG" });
+    expect(beta.textContent).toContain("No document yet");
+
+    // Drag over highlights the company, drop uploads the PDF for Beta AG
+    fireEvent.dragOver(beta);
+    expect(beta.getAttribute("data-drop-active")).toBe("true");
+    const pdf = new File(["%PDF-1.4"], "beta-2025.pdf", { type: "application/pdf" });
+    fireEvent.drop(beta, { dataTransfer: { files: [pdf] } });
+
+    expect(beta.getAttribute("data-drop-active")).toBeNull();
+    expect(uploadSpy).toHaveBeenCalledWith("flow-1", "c2", "10-K", pdf);
+  });
+});
+
+describe("Workbench parity polish (unified Argus Left Panel, StewardIQList, Home scroll)", () => {
+  it("StewardIQList has no Done-when footer", () => {
+    vi.spyOn(api, "listRuns").mockResolvedValue({ runs: [] } as never);
+    vi.spyOn(api, "listArgusFlows").mockResolvedValue({ flows: [] } as never);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify([]), { status: 200 }));
+
+    const s = wrap(<MemoryRouter><StewardIQList hash="#/proxybeacon" search="" onPick={() => {}} /></MemoryRouter>);
+    expect(s.container.querySelector(".wb-done-when")).toBeNull();
+    const views = screen.getByRole("list", { name: "Proxy Desk views" });
+    expect(within(views).getByRole("link", { name: "Overview & Ingestion" }).getAttribute("aria-current")).toBe("page");
+    expect(s.container.querySelectorAll("[aria-current]")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Proxy Desk views" }));
+    expect(screen.getByRole("link", { name: "Proxy Desk" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("scrolls Home's runs inside their own window", async () => {
+    vi.spyOn(api, "listRuns").mockResolvedValue({
+      runs: [{ run_id: "r1", run_type: "extraction", status: "running", company_count: 4, completed_count: 1, failed_count: 0, created_at: "2026-12-19T00:00:00Z" }],
+    } as never);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+
+    const h = wrap(<HomePage />);
+    await waitFor(() => {
+      expect(h.container.querySelector(".scroll-box.home-runs table.home-table")).not.toBeNull();
+    });
+  });
+});

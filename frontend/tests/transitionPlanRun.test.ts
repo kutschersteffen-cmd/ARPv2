@@ -1,0 +1,27 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { lastRunText } from "../src/lib/argusFlow.ts";
+
+// showcase-stewardship-fixes AC-52..AC-55, AC-58, AC-63
+const run = (status: string, minutes: number, companies: number, cost: number | null, created = "2026-11-10T09:00:00+00:00") => ({
+  status, created_at: created, updated_at: new Date(Date.parse(created) + minutes * 60000).toISOString(),
+  company_count: companies, estimated_cost_usd: cost,
+} as Parameters<typeof lastRunText>[0][number]);
+
+test("the latest finished run of the template is stated as it was", () => {
+  assert.equal(lastRunText([run("completed", 13, 1, 8.58)]), "The last run of this template took 13 min and $8.58 for 1 company.");
+  assert.equal(lastRunText([run("partially_completed", 75 + 20 / 60, 2, 20)]), "The last run of this template took 75 min and $20.00 for 2 companies.");
+  assert.equal(lastRunText([run("completed", 13, 1, null)]), "The last run of this template took 13 min for 1 company; its cost was not recorded.");
+  assert.equal(lastRunText([run("completed", 0.2, 1, 1)]), "The last run of this template took 1 min and $1.00 for 1 company.");
+  assert.equal(
+    lastRunText([run("completed", 13, 1, 8.58, "2026-11-01T09:00:00+00:00"), run("completed", 30, 3, 9, "2026-11-05T09:00:00+00:00")]),
+    "The last run of this template took 30 min and $9.00 for 3 companies.",
+  );
+});
+
+test("no finished run of the template says time and cost are not known", () => {
+  const none = "No earlier run of this template yet, so time and cost are not known. Try it on 1 company first: the run shows both.";
+  assert.equal(lastRunText([run("failed", 13, 1, 8.58)]), none);
+  assert.equal(lastRunText([]), none);
+});
+

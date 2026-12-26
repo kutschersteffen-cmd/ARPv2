@@ -1,0 +1,66 @@
+# False positives: transition barrier source registry identifiers ("key": "EU_..."), not secrets.
+41397815e4cbf596cb840e60922bca1a66aae208:backend/tests/fixtures/transition_barrier_main/criterion_STL-R1.json:generic-api-key:89
+9ddf9e8a31250aa28616b2401b881e188206cd62:backend/arp/transition_barrier/data/criteria_schema.json:generic-api-key:344
+9ddf9e8a31250aa28616b2401b881e188206cd62:backend/arp/transition_barrier/data/criteria_schema.json:generic-api-key:1480
+
+# False positive: a test timestamp (observed_at=f"2025-07-{day}T…"), not a secret. Now also marked inline.
+b9fa36b752d8cdb21467f5a1aefc26823268fce8:backend/tests/db/test_importer.py:generic-api-key:361
+
+# False positive: a test snapshot id (snapshot_id="auth_1"), not a secret. Also marked inline; this PR is merged
+# with a merge commit (merge button: merge_method=merge), so the SHA below survives the merge.
+62edb49ab3fecba82896526893bfb4cceb1c0a49:backend/tests/score_lineage_fixtures.py:generic-api-key:55
+
+# Entries here are pinned to a commit SHA, and a squash merge gives the PR's commits new SHAs on main,
+# so an entry added in a PR stops matching after the merge and main goes red. For a false positive in a
+# PR, put `# gitleaks:allow` at the end of the flagged line instead. Add a line here only for a commit
+# already on main.
+
+# Design Studio Reference Library indicator keys ("key": "tpi_mq_...") — not secrets
+dd75a616ebf0e87d9bbf7a1f178094e8cd3dc7ec:backend/arp/domains/transition/scoring_architectures.py:generic-api-key:177
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:354
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:401
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:516
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:613
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:769
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:790
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:836
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:857
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:878
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:920
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1025
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1046
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1088
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1109
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1151
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1172
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1214
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1298
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1319
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1352
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1730
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1751
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1814
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1835
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1928
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:1980
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:2001
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:2026
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:2160
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:2249
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:2598
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:2691
+98d9726ef4d7bc9f4a77949e2d072c11723d0d5f:backend/arp/domains/transition/data/reference_catalog.json:generic-api-key:2922
+
+# False positive: a catalog indicator key in a canvas template ("key": "tpt_2_3_…"), not a secret. Also marked inline; PR #733 merges with a merge commit, so this SHA survives.
+ae3ec153cd214e4d059a983d42b5b93672e6cee5:backend/arp/domains/transition/canvas_templates.py:generic-api-key:32
+
+# False positives on the full-history scan (nightly CI, R8 / S7-02): a metric key and three source-document keys in a
+# criteria schema, plain identifiers and no secret.
+9f9254d31e7d661d0b4adeb226b88c614b8030af:backend/arp/domains/transition/argus_values.py:generic-api-key:442
+ae5fd154d426fd71ecc741c64ea85288a6dcef97:backend/arp/transition_barrier/data/criteria_schema.json:generic-api-key:318
+ae5fd154d426fd71ecc741c64ea85288a6dcef97:backend/arp/transition_barrier/data/criteria_schema.json:generic-api-key:833
+ae5fd154d426fd71ecc741c64ea85288a6dcef97:backend/arp/transition_barrier/data/criteria_schema.json:generic-api-key:1572
+
+# False positive: a dict comprehension over positions (`p.key` and an attribute name), no secret. The line is reworded in
+# the next commit; PR #947 merges with a merge commit, so this SHA survives.
+919b9d2e76a61f768c1a6277729fbd63959c2082:backend/arp/domains/data_hub/portfolios/summary.py:generic-api-key:124

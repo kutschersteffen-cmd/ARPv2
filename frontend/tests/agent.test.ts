@@ -1,0 +1,224 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  budgetLine, canAccept, chipLabel, COMPOSER_COPY, ctrlJTarget, INBOX_KIND, lineDiff, MODE_LABEL, MODES, nearEnd, resultTable, scriptLines, streamResized, wasNearEnd, sendsComposer, stepState,
+  sameThread, threadRows, threadTitle, usd, waitingRows,
+} from "../src/lib/agent.ts";
+import type { Plan } from "../src/lib/plans.ts";
+import type { AskThread, Exploration, InboxRow, PresentationRow, TurnThread } from "../src/types.ts";
+import { redirectHash } from "../src/lib/nav.ts";
+
+// Agent screen shell (docs/superpowers/specs/2026-11-21-agent-panel-code-mode.md, slice 6).
+
+test("a thread's chip names the status as the spec spells it (AC-27, AC-29)", () => {
+  const statuses = ["draft", "approved", "running", "awaiting_review", "done", "failed", "cancelled"];
+  assert.deepEqual(statuses.map(chipLabel), ["draft", "approved", "running", "awaiting review", "done", "failed", "cancelled"]);
+});
+
+test("a thread's title is the brief's first 60 characters", () => {
+  assert.equal(threadTitle("x".repeat(80)), `${"x".repeat(59)}…`);
+  assert.equal(threadTitle("short brief"), "short brief");
+});
+
+test("the Steps tab numbers every line from 1 to the last (AC-29b)", () => {
+  const script = '{"steps": [\n\n{"id": "u", "kind": "universe_build", "args": {}}]}\n';
+  assert.deepEqual(scriptLines(script), [
+    { n: 1, text: '{"steps": [' },
+    { n: 2, text: "" },
+    { n: 3, text: '{"id": "u", "kind": "universe_build", "args": {}}]}' },
+  ]);
+  assert.deepEqual(scriptLines("one line"), [{ n: 1, text: "one line" }]);
+});
+
+test("Enter sends the composer; Shift+Enter and IME composition do not (AC-35)", () => {
+  assert.equal(sendsComposer({ key: "Enter", shiftKey: false }), true);
+  assert.equal(sendsComposer({ key: "Enter", shiftKey: true }), false);
+  assert.equal(sendsComposer({ key: "Enter", shiftKey: false, isComposing: true }), false);
+  assert.equal(sendsComposer({ key: "a", shiftKey: false }), false);
+});
+
+test("an old plan link opens the same plan on the Agent screen (AC-37)", () => {
+  assert.equal(redirectHash("#/plans/p_1"), "#/agent/p_1");
+  assert.equal(redirectHash("#/plans"), "#/agent");
+  assert.equal(redirectHash("#/plansx"), null);
+  assert.equal(redirectHash("#/agent/p_1"), null);
+});
+
+// Stage tabs: Diff and Audit (slice 8).
+
+test("the Diff header counts the - and + lines of diff -u between two script versions (AC-32)", () => {
+  const v1 = 'u = universe_build(taxonomy_id="t", source="s.csv")\ne = extraction(universe_run_id=u.run_id, schema_id="x")\nr = report_render(source_ids=[e.run_id])\n';
+  const v2 = 'u = universe_build(taxonomy_id="t", source="s.csv")\ne = extraction(universe_run_id=u.run_id, schema_id="y")\nf = financials_extraction(universe_run_id=u.run_id)\nr = report_render(source_ids=[e.run_id])\n';
+  const d = lineDiff(v1, v2);
+  // diff -u: 1 line removed (schema_id="x"), 2 added (schema_id="y" and the financials step).
+  assert.deepEqual([d.removed, d.added], [1, 2]);
+  assert.deepEqual(d.lines.map((l) => l.op).join(""), " -++ ");
+  assert.equal(d.lines[1].text, 'e = extraction(universe_run_id=u.run_id, schema_id="x")');
+});
+
+test("the line diff of equal scripts, and of a missing final newline, matches diff -u", () => {
+  assert.deepEqual(lineDiff("a\nb\n", "a\nb\n"), { removed: 0, added: 0, lines: [{ op: " ", text: "a" }, { op: " ", text: "b" }] });
+  // diff -u marks a last line that lost its newline as changed.
+  assert.deepEqual([lineDiff("a\nb\n", "a\nb").removed, lineDiff("a\nb\n", "a\nb").added], [1, 1]);
+  assert.deepEqual([lineDiff("", "a\n").removed, lineDiff("", "a\n").added], [0, 1]);
+});
+
+test("a step reads started once called, skipped when the plan ended without it, else planned", () => {
+  assert.equal(stepState("running", true), "started");
+  assert.equal(stepState("running", false), "planned");
+  assert.equal(stepState("failed", false), "planned"); // a resume can still run it
+  assert.equal(stepState("done", false), "skipped");
+  assert.equal(stepState("cancelled", false), "skipped");
+});
+
+test("the Audit tab shows a cost as the API serves it (AC-33)", () => {
+  assert.equal(usd(1.2), "$1.20");
+  assert.equal(usd(0), "$0.00");
+  assert.equal(usd(0.123456), "$0.123456");
+  assert.equal(usd(0.0123456789), "$0.0123456789"); // never rounded: equal to GET /api/plans/{id}
+  assert.equal(usd(1234.5), "$1234.50");
+  assert.equal(usd(null), "–");
+  assert.equal(budgetLine(2.05, 5), "spent $2.05 of $5.00");
+  assert.equal(budgetLine(2.05, null), "spent $2.05, no budget set");
+});
+
+// Slice 7: the inbox column.
+
+test("every inbox kind the route serves has a label", () => {
+  assert.deepEqual(Object.keys(INBOX_KIND).sort(), ["exploration", "plan_approval", "step_review", "storyline_review"]);
+});
+
+// Slice 13: ask threads (Phase 7).
+
+test("Ctrl/⌘J opens the Agent screen, or nothing for a viewer (AC-79)", () => {
+  assert.equal(ctrlJTarget(false), null);
+  assert.equal(ctrlJTarget(true), "#/agent");
+});
+
+test("the Ask panel and its session storage are gone (AC-76b)", () => {
+  const src = new URL("../src/", import.meta.url);
+  assert.ok(!existsSync(new URL("components/AskPanel.tsx", src)));
+  assert.ok(!existsSync(new URL("lib/askHistory.ts", src)));
+  const files = (dir: string): string[] =>
+    readdirSync(dir).flatMap((f) => (statSync(`${dir}/${f}`).isDirectory() ? files(`${dir}/${f}`) : [`${dir}/${f}`]));
+  assert.deepEqual(files(src.pathname).filter((f) => readFileSync(f, "utf8").includes("arp.ask.turns")), []);
+});
+
+// Explorations (slice 10).
+
+test("Accept is offered only on a done exploration nobody accepted yet (AC-11 to AC-13)", () => {
+  assert.equal(canAccept({ status: "done", accepted_at: null }), true);
+  assert.equal(canAccept({ status: "failed", accepted_at: null }), false);
+  assert.equal(canAccept({ status: "timeout", accepted_at: null }), false);
+  assert.equal(canAccept({ status: "done", accepted_at: "2026-11-24T09:00:00+00:00" }), false);
+});
+
+test("a result is a table only when it is a list of flat objects", () => {
+  assert.deepEqual(resultTable([{ sector: "Energy", w: 4.5 }, { sector: "IT", ok: true, w: null }]), {
+    columns: ["sector", "w", "ok"],
+    rows: [["Energy", 4.5, null], ["IT", null, true]],
+  });
+  for (const json of [1, "x", null, [], [1, 2], [{ a: { b: 1 } }], [{ a: [1] }], { a: 1 }]) assert.equal(resultTable(json), null);
+});
+
+// Chat-style stream: the composer stays at the bottom and the stream follows new turns only for a reader at its end.
+test("the stream counts as at its end within 80 px of the bottom", () => {
+  assert.equal(nearEnd({ scrollTop: 920, scrollHeight: 1500, clientHeight: 500 }), true); // 80 px left
+  assert.equal(nearEnd({ scrollTop: 919, scrollHeight: 1500, clientHeight: 500 }), false); // 81 px left
+  assert.equal(nearEnd({ scrollTop: 1000, scrollHeight: 1500, clientHeight: 500 }), true);
+  assert.equal(nearEnd({ scrollTop: 0, scrollHeight: 300, clientHeight: 500 }), true); // nothing to scroll
+  assert.equal(nearEnd({ scrollTop: 0, scrollHeight: 2000, clientHeight: 500 }), false);
+});
+
+test("new content scrolls a reader at the end down, and offers Jump to latest to one who scrolled up", () => {
+  const at = { contentGrew: true, boxShrank: false, nowNearEnd: false };
+  assert.deepEqual(streamResized({ ...at, wasNearEnd: true }), { scrollToEnd: true, jump: false });
+  assert.deepEqual(streamResized({ ...at, wasNearEnd: false }), { scrollToEnd: false, jump: true });
+});
+
+test("a taller composer keeps a reader at the end pinned but never raises Jump to latest", () => {
+  const squeezed = { contentGrew: false, boxShrank: true, nowNearEnd: false };
+  assert.deepEqual(streamResized({ ...squeezed, wasNearEnd: true }), { scrollToEnd: true, jump: false });
+  assert.deepEqual(streamResized({ ...squeezed, wasNearEnd: false }), { scrollToEnd: false, jump: null });
+});
+
+test("Jump to latest goes once the end is in view without a scroll, as when the box grows to fit everything", () => {
+  assert.deepEqual(streamResized({ wasNearEnd: false, contentGrew: false, boxShrank: false, nowNearEnd: true }), { scrollToEnd: false, jump: false });
+});
+
+test("the accepted chip writes its word in ink and keeps the green on the square only (contrast on a selected row)", () => {
+  const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+  assert.match(css, /\.status-accepted \{ color: var\(--ink\); \}/);
+  assert.match(css, /\.status-accepted::before \{ background: var\(--high\); \}/);
+});
+
+test("a fast answer is still followed when the follow-down's scroll event lands after it", () => {
+  // Followed down to the end of `Working…` (1000 + 87 px of content, a 500 px box): scrollTop 587. The answer (+800 px)
+  // then grows the stream before that scroll's event fires, which reads as scrolled up and clears `atEnd`.
+  const before = { scrollHeight: 1087, clientHeight: 500 };
+  assert.equal(wasNearEnd(false, 587, before), true);
+  assert.deepEqual(streamResized({ wasNearEnd: wasNearEnd(false, 587, before), contentGrew: true, boxShrank: false, nowNearEnd: false }),
+    { scrollToEnd: true, jump: false });
+  // A reader who really scrolled up stays put and gets the button.
+  assert.equal(wasNearEnd(false, 0, before), false);
+  assert.equal(wasNearEnd(true, 0, before), true); // your own send sets `atEnd`
+});
+
+// Write action: exploration to draft plan (agent-panel-code-mode slice 12).
+
+// Agent screen fixes (docs/superpowers/specs/2026-11-24-agent-screen-fixes.md).
+
+test("the same thread is the same kind and id, not the same object (AC-1, AC-2)", () => {
+  assert.equal(sameThread({ kind: "plan", id: "p1" }, { kind: "plan", id: "p1" }), true);
+  assert.equal(sameThread(null, null), true);
+  assert.equal(sameThread({ kind: "plan", id: "p1" }, { kind: "exploration", id: "p1" }), false);
+  assert.equal(sameThread({ kind: "plan", id: "p1" }, { kind: "plan", id: "p2" }), false);
+  assert.equal(sameThread({ kind: "plan", id: "p1" }, null), false);
+  assert.equal(sameThread(null, { kind: "ask", id: "t1" }), false);
+});
+
+// Agent ARP in the approved layout (2026-12-22): one shared chat, three modes, one list.
+
+const chatRow = (thread_id: string, updated_at: string, over: Partial<TurnThread> = {}) =>
+  ({ thread_id, title: `question ${thread_id}`, updated_at, status: "done", turns: 1, workspace: null, exploration_ids: [], plan_ids: [], ...over }) as unknown as TurnThread;
+const exploration = (id: string, created_at: string, accepted_at: string | null = null) =>
+  ({ id, question: `calculation ${id}`, created_at, status: "done", accepted_at, label: accepted_at ? "accepted" : "exploratory" }) as unknown as Exploration;
+
+test("the chat box has three modes, each with its own button, placeholder and one line of help", () => {
+  assert.deepEqual(MODES.map((m) => [MODE_LABEL[m], COMPOSER_COPY[m].submit]), [["Answer", "Ask"], ["Research plan", "Draft plan"], ["Presentation", "Draft storyline"]]);
+  for (const m of MODES) assert.ok(COMPOSER_COPY[m].placeholder && COMPOSER_COPY[m].help);
+});
+
+test("chats, plans, old asks and calculations share one list, newest first", () => {
+  const rows = threadRows({
+    chats: [chatRow("t", "2026-12-22T10:00:00Z")],
+    asks: [{ thread_id: "old", title: "old question", status: "answered", created_at: "2026-11-22T11:00:00Z", asks: 1 }] as AskThread[],
+    plans: [{ id: "p", brief: "b".repeat(70), status: "draft", created_at: "2026-12-22T12:00:00Z" }] as Plan[],
+    explorations: [exploration("e", "2026-12-22T11:00:00Z")],
+  });
+  assert.deepEqual(rows.map((r) => [r.kind, r.id]), [["plan", "p"], ["exploration", "e"], ["chat", "t"], ["ask", "old"]]);
+  assert.equal(rows[0].title.length, 60);
+});
+
+test("a calculation a chat started has no row beside the chat's own", () => {
+  const rows = threadRows({ chats: [chatRow("t", "2026-12-22T10:00:00Z", { exploration_ids: ["e1"] })], explorations: [exploration("e1", "2026-12-22T09:00:00Z"), exploration("e2", "2026-12-22T08:00:00Z")] });
+  assert.deepEqual(rows.map((r) => r.id), ["t", "e2"]);
+});
+
+test("a row's mark says who has to act: ARP works, the person decides, it failed or was stopped", () => {
+  const plan = (id: string, status: string) => ({ id, brief: id, status, created_at: "2026-12-22T10:00:00Z" }) as Plan;
+  const deck = (id: string, status: string) => ({ report_id: id, title: id, status, updated_at: "2026-12-22T09:00:00Z" }) as unknown as PresentationRow;
+  const state = Object.fromEntries(threadRows({
+    plans: [plan("running", "running"), plan("draft", "draft"), plan("failed", "failed"), plan("cancelled", "cancelled"), plan("done", "done")],
+    presentations: [deck("planning", "planning"), deck("storyline_ready", "storyline_ready"), deck("completed", "completed")],
+  }).map((r) => [r.id, r.state]));
+  assert.deepEqual(state, { running: "run", draft: "wait", failed: "failed", cancelled: "stopped", done: "done", planning: "run", storyline_ready: "wait", completed: "done" });
+});
+
+test("what waits for the person names the decision and opens the thing itself; a chat's calculation opens the chat", () => {
+  const row = (over: Partial<InboxRow>) => ({ kind: "plan_approval", plan_id: null, seq: null, exploration_id: null, report_id: null, title: "x", href: "#/x", ...over }) as InboxRow;
+  const rows = waitingRows([row({ plan_id: "p1", title: "Scope 1", href: "#/agent/p1" }), row({ kind: "exploration", exploration_id: "e1", title: "Top 5 share", href: "#/agent/exploration/e1" })],
+    [chatRow("t", "2026-12-22T10:00:00Z", { exploration_ids: ["e1"] })]);
+  assert.deepEqual(rows.map((r) => [r.what, r.title, r.href]), [["Approve the plan", "Scope 1", "#/agent/p1"], ["Accept the calculation", "question t", "#/agent/chat/t"]]);
+});

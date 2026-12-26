@@ -1,0 +1,132 @@
+/* Argus Glasbox v2 (#/argus/glasbox): hairline workbench Flow DAG + Matrix table + Engine Stream, Marine & Schneeweiß tokens only. */
+.gb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 0 0 18px; padding-bottom: 12px; border-bottom: 1px solid var(--arp-line); }
+.gb-run-pick { display: flex; align-items: center; gap: 8px; }
+.gb-run-pick select { height: 32px; padding: 0 10px; border: 1px solid var(--field-border); border-radius: var(--r-sm); background: var(--field-fill); color: var(--arp-ink); font: inherit; }
+.gb-summary { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+.ag-pd-main .gb-toolbar .chips { margin: 0; }
+.gb-actions button { margin: 0; }
+.gb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.gb-panel-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+/* Flow DAG canvas: clean single-column top-down graph with hairline nodes and pulsing active border */
+/* Flow and Matrix take the same fixed height, so the log below stays put when the view, the filter or the run changes */
+.gb-flow-wrap, .gb-matrix-wrap { --rows: 10; height: calc(var(--rows) * 37px + 86px); }
+.gb-flow-wrap { padding: 4px 12px 0; overflow-y: auto; }
+.gb-chain { display: flex; flex-direction: column; align-items: center; }
+.gb-step-wrap { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 520px; }
+.gb-node { position: relative; width: 100%; border: 1px solid var(--arp-line); border-radius: var(--r-lg); background: var(--arp-rail); transition: border-color 160ms ease; }
+.gb-node-active { border-color: var(--arp-run); animation: gbNodePulse 2s ease-in-out infinite; }
+.gb-node-failed { border-color: var(--arp-red); }
+.gb-node-done { border-color: color-mix(in srgb, var(--arp-green) 55%, var(--arp-line)); }
+.gb-node-selected { background: var(--arp-sel); }
+
+.gb-handle { position: absolute; left: 50%; width: 8px; height: 8px; margin-left: -4px; border: 1.5px solid var(--arp-ghostEdge); border-radius: 50%; background: var(--arp-ground); z-index: 2; }
+.gb-handle-top { top: -5px; }
+.gb-handle-bottom { bottom: -5px; }
+.gb-handle-active { border-color: var(--arp-run); background: var(--arp-run); }
+.gb-handle-failed { border-color: var(--arp-red); background: var(--arp-red); }
+.gb-handle-done { border-color: var(--arp-green); }
+
+.gb-beacon { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--arp-ink3); }
+.gb-beacon-active { background: var(--arp-run); }
+.gb-beacon-active::after { content: ""; position: absolute; inset: -4px; border: 1.5px solid var(--arp-run); border-radius: 50%; animation: gbBeaconRing 1.6s cubic-bezier(0.2, 0.7, 0.3, 1) infinite; }
+.gb-beacon-failed { background: var(--arp-red); }
+.gb-beacon-done { background: var(--arp-green); }
+
+.gb-node-head { margin: 0; display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; border: 0; border-radius: var(--r-sm); background: none; color: var(--arp-ink); font: inherit; text-align: left; cursor: pointer; }
+.gb-node-head:hover { background: var(--arp-hover); }
+.gb-node-step { color: var(--arp-ink3); font-size: 13px; }
+.gb-node-title { font-weight: 600; font-size: 14px; }
+.gb-node-count { margin-left: auto; color: var(--arp-ink2); font-size: 13px; }
+.gb-node-active .gb-node-count { color: var(--arp-run); }
+.gb-node-failed .gb-node-count { color: var(--arp-red); }
+
+/* Hairline company rows inside an active/failed node (no nested card boxes) */
+.gb-node-rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--arp-line); }
+.gb-node-rows li + li { border-top: 1px solid var(--arp-line); }
+.gb-node-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 7px 14px; border: 0; background: none; color: var(--arp-ink2); font: inherit; text-align: left; cursor: pointer; }
+.gb-node-row:hover { background: var(--arp-hover); color: var(--arp-ink); }
+.gb-row-selected { background: var(--arp-sel); color: var(--arp-ink); font-weight: 500; }
+.gb-row-failed { color: var(--arp-red); }
+.gb-row-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gb-row-meta { flex: none; font-size: 13px; color: var(--arp-ink3); }
+.gb-row-failed .gb-row-meta { color: var(--arp-red); }
+
+/* Animated SVG edges between nodes */
+.gb-edge { display: flex; justify-content: center; height: 32px; overflow: visible; }
+.gb-edge-track { stroke: var(--arp-line); stroke-width: 1.5; }
+.gb-edge-arrow { stroke: var(--arp-line); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.gb-edge-running .gb-edge-track { stroke: color-mix(in srgb, var(--arp-run) 40%, var(--arp-line)); }
+.gb-edge-running .gb-edge-arrow { stroke: var(--arp-run); }
+.gb-edge-flow { stroke: var(--arp-run); stroke-width: 2; stroke-dasharray: 5 5; animation: gbDashFlow 0.75s linear infinite; }
+.gb-edge-failed .gb-edge-track, .gb-edge-failed .gb-edge-arrow { stroke: var(--arp-red); }
+
+/* Matrix table */
+.gb-matrix-wrap { min-width: 0; }
+.gb-matrix-table td.gb-st { white-space: nowrap; font-size: 13px; }
+
+/* The log of the run, folded away or six rows high, in the look of the tables above it */
+.gb-stream { margin-top: 18px; }
+.ag-pd-main .gb-stream-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 32px; min-height: 32px; margin: 0; padding: 0 12px; border: 0; border-block: 1px solid var(--arp-line); border-radius: 0; background: none; color: var(--arp-ink3); font: 400 13px/1 var(--font-sans); cursor: pointer; }
+.ag-pd-main .gb-stream-toggle:hover { background: var(--arp-hover); color: var(--arp-ink); }
+.gb-stream-list { height: calc(6 * 37px); margin: 0; padding: 0; overflow-y: scroll; list-style: none; font-size: 13px; }
+.gb-stream-list li { display: grid; grid-template-columns: 74px minmax(110px, 180px) minmax(0, 1fr); align-items: center; gap: 10px; height: 37px; margin: 0; padding: 0 12px; border-bottom: 1px solid var(--arp-line); box-sizing: border-box; }
+.gb-stream-list li.muted { display: flex; }
+.gb-stream-stage { font-weight: 600; }
+.gb-stream-co { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--arp-ink); }
+.gb-stream-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--arp-ink2); }
+
+/* Right Panel Waterfall */
+.gb-waterfall { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }
+.gb-wf-row { display: grid; gap: 4px; }
+.gb-wf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; }
+.gb-wf-track { height: 6px; border-radius: 3px; background: var(--arp-band); overflow: hidden; }
+.gb-wf-bar { height: 100%; border-radius: 3px; background: var(--arp-ink3); }
+.gb-wf-done { background: var(--arp-green); }
+.gb-wf-running { background: var(--arp-run); }
+.gb-wf-failed { background: var(--arp-red); }
+.gb-wf-err { margin: 2px 0 0; font-size: 13px; }
+
+.gb-st { font: 500 13px var(--font-mono); }
+.gb-st-running { color: var(--arp-run); }
+.gb-st-done { color: var(--arp-green); }
+.gb-st-failed { color: var(--arp-red); }
+
+@keyframes gbNodePulse {
+  0%, 100% { box-shadow: 0 0 0 1px var(--arp-run); }
+  50% { box-shadow: 0 0 0 2px var(--arp-run), 0 0 14px color-mix(in srgb, var(--arp-run) 36%, transparent); }
+}
+@keyframes gbBeaconRing {
+  0% { transform: scale(0.8); opacity: 0.9; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+@keyframes gbDashFlow {
+  from { stroke-dashoffset: 10; }
+  to { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gb-node-active, .gb-beacon-active::after, .gb-edge-flow { animation: none; }
+}
+/* Every company is through every stage: the five stages are one line, not five boxes. Each still opens its details. */
+.gb-chain[data-finished] { flex-direction: row; flex-wrap: wrap; border-block: 1px solid var(--arp-line); }
+.gb-chain[data-finished] .gb-step-wrap { flex: 1 1 auto; width: auto; align-items: flex-start; }
+.gb-chain[data-finished] .gb-node { border: 0; background: none; }
+.gb-chain[data-finished] .gb-node-selected { background: var(--arp-sel); }
+.gb-chain[data-finished] .gb-node-head { padding: 10px 8px; }
+.gb-chain[data-finished] .gb-node-count { margin-left: 0; white-space: nowrap; }
+.gb-chain[data-finished] :is(.gb-handle, .gb-edge) { display: none; }
+.gb-flow-wrap:has([data-finished]) { height: auto; }
+
+/* Progress, Overview (spec new-screens, slice 2): five steps with a bar each, then a row per company. */
+.gb-overview { display: grid; gap: 16px; }
+.gb-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.gb-steps li { display: grid; align-content: start; gap: 6px; min-width: 0; font-size: 13px; }
+.gb-steps .gb-wf-bar:not(.gb-wf-failed) { background: var(--arp-run); } /* a progress track takes the run colour (DESIGN.md) */
+.gb-steps strong { font-weight: 600; color: var(--arp-ink); }
+.gb-overview .list-search { margin: 0; }
+.gb-overview-table { --scroll-h: 480px; }
+@media (max-width: 760px) { .gb-steps { grid-template-columns: minmax(0, 1fr); gap: 10px; } }
+#main .gb-overview td.gb-st-running { color: var(--arp-run); }
+#main .gb-overview td.gb-st-done { color: var(--arp-green); }
+#main .gb-overview td.gb-st-failed { color: var(--arp-red); }

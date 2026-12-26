@@ -1,0 +1,365 @@
+/* Argus View — Reference Prototype B (arpv2_workbench_v2.html): 3-Panel Hairline Workbench.
+ * Scoped cleanly under `.ag-pd` so global `:root` tokens and `nightDeskTokens.test.ts` remain untouched. */
+
+.ag-pd {
+  --pad-x: 22px;
+  --pad-y: 16px;
+
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--arp-ground);
+  color: var(--arp-ink);
+  font: 400 13px/1.45 var(--font-sans);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Flush full-bleed inside App.tsx <main class="app-main"> */
+.app-main:has(> .ag-pd) {
+  padding: 0;
+  max-width: none;
+  overflow: hidden;
+}
+
+.ag-pd * {
+  box-sizing: border-box;
+}
+
+.ag-pd .mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-pd .dim {
+  color: var(--arp-ink3);
+}
+
+/* ---- Zone 1: Left Process Pane (the shell's left column: --list-w wide, .wb-list compatible) ---- */
+.ag-pd-left.wb-list {
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--arp-ink);
+  font: 400 13px/1.45 var(--font-sans);
+}
+.ag-pd-left *,
+.ag-pd-left *::before,
+.ag-pd-left *::after {
+  box-sizing: border-box;
+}
+.ag-pd-left .mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.ag-pd-left .dim {
+  color: var(--arp-ink3);
+}
+
+.ag-pd-left > nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 0 12px;
+}
+.ag-pd-left ul {
+  margin: 0;
+  padding: 0 8px;
+  list-style: none;
+}
+.ag-pd-left li {
+  margin: 0;
+}
+
+.ag-nav-group {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--arp-line);
+}
+.ag-nav-group:first-child { margin-top: 0; border-top: 0; } /* the pane's head has the line */
+.ag-nav-label {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 16px 6px;
+  font: 500 13px/18px var(--font-sans);
+  color: var(--arp-ink3);
+}
+.ag-pd-left.wb-list .ag-nav-label a {
+  min-height: 0;
+  margin: -3px -6px; /* 24px to click, the row keeps its height */
+  padding: 3px 6px;
+  background: none;
+  font: inherit;
+  color: var(--arp-teal);
+  text-decoration: none;
+}
+.ag-pd-left.wb-list .ag-nav-label a:hover {
+  text-decoration: underline;
+}
+
+.ag-pd-left.wb-list a.ag-nav-link,
+.ag-nav-off {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font: 400 13px/18px var(--font-sans);
+  color: var(--arp-ink2);
+  text-decoration: none;
+}
+.ag-pd-left.wb-list a.ag-nav-link:hover {
+  background: var(--arp-hover);
+  color: var(--arp-ink);
+}
+.ag-pd-left.wb-list a.ag-nav-link[aria-current="page"] {
+  background: var(--arp-sel);
+  color: var(--arp-ink);
+  font-weight: 500;
+}
+/* a page the extraction has not reached */
+.ag-nav-off {
+  color: var(--arp-ink3);
+}
+.ag-nav-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--arp-amber);
+}
+
+/* ---- Zone 2: Center Main Canvas (1fr, crisp Prototype B hairline density) ---- */
+.ag-pd-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  --bar-y: 0px; /* no padding at the top: a sticky bar would stop below it */
+  padding: 0 22px 48px;
+  background: var(--arp-ground);
+}
+
+.ag-pd-main .scr-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* Tight Engineered Controls (hairline edges, 1:1 arpv2_workbench_v2.html) */
+.ag-pd-main :is(a.button-link, button.primary-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  margin: 0;
+  border: 1px solid var(--arp-btn);
+  border-radius: var(--r-sm);
+  background: var(--arp-btn);
+  color: var(--arp-onBtn);
+  font: 500 var(--text-control)/1 var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ag-pd-main :is(a.button-link, button.primary-button, .btn-ghost) > .icon { margin-right: 0; } /* the gap is enough */
+
+.ag-pd-main :is(a.button-link, button.primary-button):hover {
+  opacity: 0.92;
+}
+
+.ag-pd-main :is(a.btn-ghost, button.btn-ghost, a.button-link.secondary) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  margin: 0;
+  border: 1px solid var(--arp-ghostEdge);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--arp-ink);
+  font: 500 var(--text-control)/1 var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ag-pd-main :is(a.btn-ghost, button.btn-ghost, a.button-link.secondary):hover {
+  opacity: 1;
+  background: var(--arp-hover);
+}
+
+.ag-pd-main :is(button, a.button-link, a.btn-ghost, input, select) {
+  border-radius: var(--r-sm);
+}
+
+/* One primary colour in Argus: the older teal primary of a plain button reads as a second one. */
+:where(.ag-pd-main) button { min-height: 32px; padding: 5px 10px; background: var(--arp-btn); color: var(--arp-onBtn); font: 500 var(--text-control)/1.4 var(--font-sans); }
+:where(.ag-pd-main) button:where(:hover:not(:disabled)) { background: var(--arp-btn); opacity: 0.92; }
+.ag-pd-main button.secondary { border-color: var(--arp-ghostEdge); color: var(--arp-ink); }
+.ag-pd-main button.secondary:hover:not(:disabled) { border-color: var(--arp-ghostEdge); background: var(--arp-hover); }
+.ag-pd-main .scr-actions button { min-height: 32px; margin: 0; padding: 0 10px; border-radius: var(--r-sm); font: 500 var(--text-control)/1 var(--font-sans); }
+
+/* A row header is a cell, not a column head. */
+.ag-pd-main :is(table.plain-table, table.data-table) tbody th[scope="row"] {
+  position: static;
+  padding: 8px 12px;
+  border-top: 0;
+  color: var(--arp-ink);
+  font-weight: 500;
+  vertical-align: middle;
+}
+
+/* Segmented status filter bar (1:1 arpv2_workbench_v2.html .seg) */
+
+/* An error is a line of text, not a box. */
+.ag-pd-main .error-text,
+.ag-pd-main .rv-error {
+  margin: 0 0 14px;
+  color: var(--arp-ink2);
+  font: 450 13px/1.45 var(--font-sans);
+}
+
+/* Hairline Tables (1:1 arpv2_workbench_v2.html table.ht) */
+.ag-pd-main :is(table.plain-table, table.data-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.ag-pd-main :is(table.plain-table, table.data-table) th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 7px 12px;
+  border-top: 1px solid var(--arp-line);
+  border-bottom: 1px solid var(--arp-line);
+  background: var(--arp-ground);
+  color: var(--arp-ink3);
+  font: 400 13px/1.2 var(--font-sans);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ag-pd-main :is(table.plain-table, table.data-table) td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--arp-line);
+  color: var(--arp-ink);
+  vertical-align: middle;
+}
+
+.ag-pd-main :is(table.plain-table, table.data-table) tbody tr:hover {
+  background: var(--arp-hover);
+}
+
+.ag-pd-main :is(table.plain-table, table.data-table) :is(td, tbody th) a {
+  color: var(--arp-teal);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.ag-pd-main :is(table.plain-table, table.data-table) :is(td, tbody th) a:hover {
+  text-decoration: underline;
+}
+
+.ag-pd-main .scr-empty {
+  margin: 0;
+  padding: 18px 14px;
+  border-bottom: 1px solid var(--arp-line);
+  color: var(--arp-ink3);
+  font: 450 13px/1.4 var(--font-sans);
+  text-align: center;
+}
+
+/* Glasbox dotted hairline canvas & toolbar */
+.ag-pd-main .gb-flow {
+  padding: 18px 16px;
+  border: 1px solid var(--arp-line);
+  border-radius: var(--r-lg);
+  background-color: var(--arp-ground);
+  background-image: radial-gradient(color-mix(in srgb, var(--arp-ink3) 26%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.ag-pd-main .gb-toolbar a:not(.button-link) {
+  color: var(--arp-ink);
+  text-decoration: none;
+  padding: 4px 10px;
+  border: 1px solid var(--arp-ghostEdge);
+  border-radius: var(--r-sm);
+  font: 500 var(--text-control)/1.2 var(--font-sans);
+}
+
+.ag-pd-main .gb-toolbar a:not(.button-link):hover {
+  background: var(--arp-hover);
+}
+
+.ag-pd-main .stp-docs .argus-ask {
+  border-radius: var(--r-lg);
+  border-color: var(--arp-line);
+  background: var(--arp-band);
+}
+
+/* Paper-tinted Evidence Preview Card (1:1 arpv2_workbench_v2.html .paper) */
+.ag-paper {
+  margin: 12px 14px;
+  padding: 11px 13px;
+  border-radius: var(--r-sm);
+  background: var(--arp-paper);
+  color: var(--arp-paper-ink);
+  border: 1px solid var(--arp-line);
+  font: 400 13px/1.55 var(--font-serif, Georgia, serif);
+}
+
+.ag-paper mark {
+  background: var(--arp-paper-mark);
+  color: var(--arp-paper-ink);
+  padding: 0 3px;
+  border-radius: var(--r-xs);
+}
+
+.ag-paper-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: 500 13px/1.2 var(--font-mono);
+  color: color-mix(in srgb, var(--arp-paper-ink) 78%, var(--arp-paper));
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--arp-paper-ink) 14%, transparent);
+}
+
+/* The settings of an extraction */
+.flow-setup .flow-set-row select,
+.flow-setup .flow-set-row input {
+  border-radius: var(--r-sm);
+}
+
+/* 13 px is the smallest text on an Argus page. */
+.ag-pd-main :is(td, th) :is(.mono, small),
+.ag-pd-main :is(td, th).mono,
+.ag-pd-main b.mono {
+  font-size: 13px;
+}
+
+/* On a phone or a touch screen every action is 44 px high. */
+@media (max-width: 700px), (pointer: coarse) {
+  .ag-pd-main :is(.scr-actions, .row-actions, .argus-part-body, .toolbar, .gb-toolbar, .aprj-start) :is(button:not(.link-button), a.button-link, a.btn-ghost) {
+    height: auto;
+    min-height: 44px;
+  }
+
+  .ag-pd-main .scr-actions :is(a.button-link, a.btn-ghost) {
+    display: inline-flex;
+    align-items: center;
+  }
+}

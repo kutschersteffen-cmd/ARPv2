@@ -1,0 +1,37 @@
+import type { RunManifest } from "../types";
+import { isToday } from "./inbox";
+import { WORKSPACES } from "./processes";
+import { decisionRunType, progressUnit, runTypeLabel } from "./runs";
+
+// What Home's "Runs today" shows of a run.
+
+/** Runs that fill the list of companies and their reports; Data Hub's `runTypes` leaves them out. */
+const DATA_HUB_RUNS = ["identity", "discovery"];
+
+/** The workspace a run belongs to, by its run type, as in the Inbox; undefined for a type no workspace lists. */
+export const workspaceOf = (run: RunManifest) => WORKSPACES.find((w) => (w.id === "dataHub" ? DATA_HUB_RUNS : w.runTypes).includes(decisionRunType(run)));
+
+/** The runs that go now, newest first, then the ones that finished today. */
+export function runsToday(runs: RunManifest[]): RunManifest[] {
+  const newest = (a: RunManifest, b: RunManifest) => b.updated_at.localeCompare(a.updated_at);
+  return [...runs.filter((r) => r.status === "running").sort(newest), ...runs.filter((r) => r.status === "completed" && isToday(r.updated_at)).sort(newest)];
+}
+
+/** The name a run was given (its theme or schema), else what kind of run it is. */
+export function runName({ params, ...run }: RunManifest): string {
+  const given = params?.theme_name ?? params?.schema_name;
+  return typeof given === "string" && given ? given : runTypeLabel(decisionRunType({ ...run, params }));
+}
+
+/** Where a run and its result are read. */
+export function runHref(run: RunManifest): string {
+  const [type, id] = [decisionRunType(run), encodeURIComponent(run.run_id)];
+  if (type === "theme") return `#/theme/${id}`;
+  return type === "extraction" || type === "transition_plan" ? `#/argus/run/${id}` : `#/argus/runs?run=${id}`;
+}
+
+/** How far a running run is: `25 of 40 companies` and its share in percent. */
+export function runProgress(run: RunManifest): { percent: number; text: string } {
+  const [read, all] = [run.completed_count + run.failed_count, run.company_count];
+  return all > 0 ? { percent: Math.round((100 * read) / all), text: `${read} of ${all} ${progressUnit(run.run_type)}` } : { percent: 0, text: "Started" };
+}

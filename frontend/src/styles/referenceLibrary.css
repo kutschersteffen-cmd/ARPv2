@@ -1,0 +1,47 @@
+/* Design Studio Reference Library — aligned with Meridian × Argus Flow & --arp-* tokens */
+.rl-page { display: flex; flex-direction: column; gap: 10px; }
+
+.rl-page .rl-tabs { margin: 0; }
+
+.rl-help { margin: 0; }
+.rl-toolbar { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.rl-toolbar:not(:has(:is(input, select))) { min-height: 0; }
+.rl-toolbar :is(input, select) {
+  flex: 0 1 190px; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--arp-ghostEdge); border-radius: var(--r-sm);
+  background: var(--arp-ground); color: var(--arp-ink); font-size: var(--text-control);
+}
+.rl-count { flex: none; margin-left: auto; font-size: 13px; }
+
+/* The list scrolls inside its own frame, under a head that stays. */
+.rl-list { min-width: 0; max-height: max(320px, calc(100dvh - 380px)); overflow: auto; scrollbar-gutter: stable; scroll-padding-top: 40px; border-top: 1px solid var(--arp-line); }
+.rl-table { width: 100%; min-width: 560px; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+.rl-table :is(th, td) {
+  padding: 8px 10px; border-bottom: 1px solid var(--arp-line); text-align: left; vertical-align: top; overflow-wrap: break-word;
+}
+.rl-table th { position: sticky; top: 0; z-index: 1; background: var(--arp-ground); }
+.rl-table tbody tr { cursor: pointer; }
+.rl-table tbody tr:hover { background: var(--arp-hover); }
+.rl-table tbody tr[data-selected="true"] { background: var(--arp-sel); outline: 1px solid var(--arp-run); outline-offset: -1px; }
+.rl-sub { margin-top: 2px; font-size: 12px; line-height: 1.4; }
+.rl-none { padding: 12px 10px; }
+/* The first cell is a button, so a row can be picked with the keyboard; the row's own click does the picking. */
+.rl-table td button.link-button {
+  display: block; width: 100%; min-height: 0; height: auto; margin: 0; padding: 0; border: 0; background: none;
+  font: inherit; color: inherit; text-align: left; white-space: normal; text-decoration: none;
+}
+
+.rl-inspector { min-width: 0; display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 1.5; }
+.rl-inspector p { margin: 0; }
+.rl-inspector h3 { margin: 4px 0 -4px; font-size: 13px; font-weight: 600; }
+.rl-inspector :is(ol, ul) { margin: 0; padding-left: 18px; color: var(--arp-ink2); }
+.rl-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rl-actions button { flex: none; height: 28px; min-height: 28px; padding: 0 10px; font-size: var(--text-control); }
+.rl-dl { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.rl-dl dt { color: var(--arp-ink3); font-size: 12px; }
+.rl-dl dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; color: var(--arp-ink2); }
+
+@media (max-width: 640px) {
+  .rl-toolbar { flex-wrap: wrap; }
+  .rl-toolbar :is(input, select) { flex: 1 1 100%; }
+  .rl-actions button { height: 44px; min-height: 44px; }
+}

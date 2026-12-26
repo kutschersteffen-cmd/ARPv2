@@ -1,0 +1,188 @@
+import "./radar.css";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "../api/client";
+import { CandidateStatusBadge } from "./ConfidenceBadge";
+import { ContextBriefBody } from "./ContextBrief";
+import { DecisionBar } from "./DecisionBar";
+import { MentionCitationList } from "./MentionCitationList";
+import { useWatched } from "../lib/watchedThemes";
+import { SignalChart } from "./workbench/SignalChart";
+import { one, percent } from "../lib/radar";
+import type { EmergingThemeCandidate, RadarTheme } from "../types";
+import { Icon } from "./Icon";
+import { LoadError } from "./LoadError";
+import { apiMessage } from "../lib/apiError";
+
+type Decision = "promote" | "reject" | "disconfirm";
+
+/** The panel's Theme tab of one radar theme (spec theme-radar-screen, research-workbench slice 6): why the flag is up, the chart of its scans,
+ * the news and filings that mention it, and either its candidate with the decision actions or the signals it has so far. */
+export function ThemePanel({
+  theme,
+  onDecided,
+}: {
+  theme: RadarTheme;
+  /** Called after a decision went through, so the radar loads again. */
+  onDecided: () => void;
+}) {
+  const ref = theme.candidate;
+  const qc = useQueryClient();
+  const key = ["emerging-themes", "candidates", ref?.run_id] as const;
+  const loaded = useQuery({ queryKey: key, queryFn: () => api.getEmergingThemesCandidates(ref!.run_id), enabled: ref !== null });
+  const candidate = loaded.data?.candidates.find((c) => c.theme_id === ref?.theme_id);
+
+  const [reason, setReason] = useState("");
+  const [taxonomyId, setTaxonomyId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { watched, toggle } = useWatched();
+
+  async function decide(c: EmergingThemeCandidate, kind: Decision) {
+    const why = reason.trim();
+    if (!why || !ref) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (kind === "promote") await api.promoteEmergingThemeCandidate(ref.run_id, c.theme_id, why, taxonomyId || null);
+      else if (kind === "reject") await api.rejectEmergingThemeCandidate(ref.run_id, c.theme_id, why);
+      else await api.disconfirmEmergingThemeCandidate(ref.run_id, c.theme_id, why);
+      setReason("");
+      await qc.invalidateQueries({ queryKey: key });
+      onDecided();
+    } catch (err) {
+      setError(apiMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const open = candidate && (candidate.status === "candidate" || candidate.status === "under_review");
+  const disabled = busy || !reason.trim();
+
+  return (
+    <div className="radar-panel" aria-label="Theme details">
+      <SignalChart theme={theme} label={theme.label} />
+
+      <h3>Scan history</h3>
+      <table aria-label="Scan history">
+        <thead>
+          <tr><th>Scan</th><th>Mentions</th><th>Share</th><th>Jump</th></tr>
+        </thead>
+        <tbody>
+          {[...theme.history].reverse().map((h) => (
+            <tr key={h.period}><td>{h.period}</td><td>{h.mention_count}</td><td>{percent(h.share)}</td><td>{one(h.burst)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+
+      <div className="radar-panel-detail">
+        {ref && loaded.isError && <LoadError what="Candidates" error={loaded.error} />}
+        {ref && loaded.isPending && <p className="muted loading" role="status">Loading the candidate…</p>}
+        {candidate ? (
+          <>
+            <h3>Candidate <CandidateStatusBadge status={candidate.status} /></h3>
+            <p>{candidate.description}</p>
+            <p>
+              <strong>Discovery signal:</strong> novelty {Math.round(candidate.novelty * 100)}%, breadth {Math.round(candidate.breadth * 100)}% of the
+              scanned universe, velocity {candidate.signal_velocity.toFixed(2)}&times; baseline,{" "}
+              {candidate.persistence > 0 ? `persisted ${candidate.persistence} period(s)` : "first period seen"}, action evidence{" "}
+              {Math.round(candidate.action_score * 100)}% (share of evidence describing a concrete action, not just a mention), materiality{" "}
+              {Math.round(candidate.materiality * 100)}% (share linked to revenue/margin/cash flow/assets/risk), contradiction{" "}
+              {Math.round(candidate.contradiction * 100)}% (share describing a delay, cancellation, impairment, or target withdrawal).
+            </p>
+            <p><strong>Rationale:</strong> {candidate.rationale}</p>
+            <p><strong>Why this would move markets:</strong> {candidate.economic_rationale}</p>
+            <h3>News flow</h3>
+            <MentionCitationList citations={candidate.corroborating_sources.filter((c) => c.source_type !== "edgar_fts")} />
+            <h3>Filings that mention it</h3>
+            <MentionCitationList citations={candidate.corroborating_sources.filter((c) => c.source_type === "edgar_fts")} />
+
+            {candidate.xbrl_corroboration.length > 0 && (
+              <>
+                <p><strong>SEC XBRL corroboration:</strong></p>
+                <ul>
+                  {candidate.xbrl_corroboration.map((x) => (
+                    <li key={x.company_id}>
+                      {x.company_id}: CapEx {x.capex_pct_change != null ? `${x.capex_pct_change >= 0 ? "+" : ""}${Math.round(x.capex_pct_change * 100)}%` : "n/a"}, R&amp;D{" "}
+                      {x.rnd_pct_change != null ? `${x.rnd_pct_change >= 0 ? "+" : ""}${Math.round(x.rnd_pct_change * 100)}%` : "n/a"}{" "}
+                      <span className="muted">(YoY, most recent annual filing)</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+
+            {candidate.contradiction_evidence.length > 0 && (
+              <>
+                <p><strong>Contradicting evidence</strong> <span className="muted">(retained regardless of status — delays, cancellations, impairments, or target withdrawals):</span></p>
+                <MentionCitationList citations={candidate.contradiction_evidence} />
+              </>
+            )}
+
+            {candidate.company_exposure.length > 0 && (
+              <>
+                <p>
+                  <strong>Company exposure</strong>{" "}
+                  <span className="muted">(role + Risk/Action strength/Evidence-quality — Revenue/Capex/Demand/Enablement are found by a run in Theme Lab once the theme is approved):</span>
+                </p>
+                <ul>
+                  {candidate.company_exposure.map((x) => (
+                    <li key={x.company_id}>
+                      <strong>{x.company_id}</strong> — {x.role.replace(/_/g, " ")}: {x.role_rationale}{" "}
+                      <span className="muted">
+                        (risk {Math.round(x.risk * 100)}%, action strength {x.action_strength ?? "–"}, evidence quality {Math.round(x.evidence_quality * 100)}%)
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+
+            <details open className="context-brief-section">
+              <summary><strong>Context brief</strong></summary>
+              <ContextBriefBody brief={candidate.context_brief ?? null} />
+            </details>
+
+            {open && (
+              <div className="toolbar">
+                <input aria-label="Reason" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
+                <input aria-label="Existing ratified taxonomy id" placeholder="Existing ratified taxonomy_id (optional)" value={taxonomyId} onChange={(e) => setTaxonomyId(e.target.value)} />
+                <DecisionBar approveLabel="Promote" rejectLabel="Not a candidate" onApprove={() => decide(candidate, "promote")} onReject={() => decide(candidate, "reject")} disabled={disabled}>
+                  <button type="button" className="secondary" aria-pressed={watched.includes(theme.radar_id)} onClick={() => toggle(theme.radar_id)}><Icon name="Watch" />Watch</button>
+                  <button onClick={() => decide(candidate, "disconfirm")} disabled={disabled} className="danger-outline">Disconfirm</button>
+                </DecisionBar>
+              </div>
+            )}
+            {candidate.status === "promoted" && (
+              <p className="status-text">
+                Promoted &rarr; taxonomy {candidate.promoted_to_taxonomy_id} v{candidate.promoted_to_taxonomy_version}
+                {candidate.decision_reason && <> — "{candidate.decision_reason}"</>}.{" "}
+                <a href={`#/rdLab/theme/${encodeURIComponent(candidate.promoted_to_taxonomy_id ?? "")}`}>Open the theme</a>
+              </p>
+            )}
+            {candidate.status === "rejected" && candidate.decision_reason && <p className="muted">Rejected — "{candidate.decision_reason}"</p>}
+            {candidate.status === "disconfirmed" && candidate.decision_reason && <p className="muted">Disconfirmed — "{candidate.decision_reason}"</p>}
+            {error && <p className="error-text" role="alert">{error}</p>}
+          </>
+        ) : (
+          <>
+            {!loaded.isError && !(ref && loaded.isPending) && (
+              <>
+                <h3>Signals</h3>
+                <ul>{theme.labels.map((l) => <li key={l}>{l}</li>)}</ul>
+                <p className="muted">No candidate yet: this theme has not passed the source and action checks.</p>
+                <p className="muted">{theme.company_count} companies named</p>
+              </>
+            )}
+            <div className="toolbar decision-bar">
+              <button type="button" disabled>Promote</button>
+              <button type="button" className="secondary" aria-pressed={watched.includes(theme.radar_id)} onClick={() => toggle(theme.radar_id)}><Icon name="Watch" />Watch</button>
+              <button type="button" className="danger-outline" disabled>Not a candidate</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

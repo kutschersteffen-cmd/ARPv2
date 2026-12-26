@@ -1,0 +1,34 @@
+/* The Argus screens in the Linear look (spec app-layout-linear): Monitor, Inspector, the setup chain, Overview.
+   Colours come from the --arp-* palette only. */
+.scr { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.scr-run { color: var(--arp-ink2); }
+.scr-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.scr-actions .button-link, .scr-actions button { margin: 0; padding: 5px 10px; font-size: var(--text-control); }
+.run-count-room { visibility: hidden; } /* the room of a button that is still being counted */
+.run-page > .page-sub { column-gap: 8px; }
+.run-page > .page-sub > .page-what { flex-basis: 200px; } /* beside the open panel the buttons stay in this line */
+.scr-empty { margin: 24px 0; color: var(--arp-ink2); }
+.mono { font-family: var(--font-mono); }
+
+/* A table with a fixed height that scrolls inside: the scrollbar is the app's (scroll.css). */
+
+/* Monitor */
+@media (max-width: 640px) {
+  .scr-actions { margin-left: 0; width: 100%; }
+  .scr-actions .button-link, .scr-actions button { min-height: 44px; display: inline-flex; align-items: center; }
+}
+
+/* Inspector */
+
+/* New extraction: the setup chain and the Settings step */
+.setup-chain { margin: 20px 0 20px; color: var(--arp-ink3); font: 14px var(--font-mono); }
+.setup-chain a { padding-bottom: 3px; color: var(--arp-ink3); text-decoration: none; }
+.setup-chain a:hover { color: var(--arp-ink); }
+.setup-chain a[aria-current="step"] { border-bottom: 1px solid var(--arp-ink); color: var(--arp-ink); }
+.setup-chain a.done { color: var(--arp-green); }
+.rs-panel { margin: 0 0 16px; padding: 18px; border: 1px solid var(--arp-cardEdge); border-radius: var(--r-lg); background: var(--arp-card); box-shadow: var(--arp-shadow); }
+.rs-panel h2 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.rs-panel dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 24px; margin: 0 0 14px; }
+.rs-panel dt { color: var(--arp-ink3); }
+.rs-panel dd { margin: 0; color: var(--arp-ink); }
+.rs-actions { display: flex; gap: 10px; }
