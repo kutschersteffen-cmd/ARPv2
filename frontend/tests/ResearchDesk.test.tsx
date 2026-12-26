@@ -106,6 +106,33 @@ describe("asking", () => {
     await waitFor(() => expect(sent(calls, "PUT /api/desk/chats/7/scope")).toEqual([{ items: ["rwe", "Siemens2", "Linde1"].map((ref) => ({ kind: "company", ref })) }]));
   });
 
+  it("an example fills the field and sends nothing; the panel lists what the desk reads (AC-24)", async () => {
+    const calls = routes({});
+    show(null);
+    expect(screen.getByRole("heading", { name: "What do you want to know from the reports?" })).toBeTruthy();
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Example", "Answer"]);
+    fireEvent.click(screen.getByRole("button", { name: /By which year do RWE/ }));
+    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toMatch(/^By which year do RWE, E\.ON/);
+    expect(document.activeElement).toBe(screen.getByLabelText("Question"));
+    fireEvent.click(screen.getByText("Figure per company")); // the whole row works, not only its text
+    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toMatch(/^What share of the 2025 capital expenditure/);
+    expect(calls.filter((c) => c.key.startsWith("POST"))).toEqual([]);
+    const panel = within(screen.getByRole("complementary", { name: "Panel" }));
+    expect(panel.getByRole("heading", { name: "Steps and sources" })).toBeTruthy();
+    expect(["Reports", "Extracted values", "Attached reports"].map((n) => panel.getByText(n))).toHaveLength(3);
+  });
+
+  it("Enter asks, Shift+Enter adds a line", async () => {
+    routes(askRoutes({ companies: [RWE] }));
+    show(null);
+    const box = screen.getByLabelText("Question");
+    fireEvent.change(box, { target: { value: "RWE coal?" } });
+    fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
+    expect(window.location.hash).toBe("");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(window.location.hash).toBe("#/argus/desk/7"));
+  });
+
   it("New question clears an open choice and the box", async () => {
     routes(askRoutes({ ambiguous: [{ term: "Siemens", companies: [RWE, BASF] }] }));
     show(null);
@@ -295,11 +322,11 @@ describe("what can be done with an answer", () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => undefined }));
     show("7");
     fireEvent.click(await screen.findByRole("button", { name: "Export" }));
-    fireEvent.click(screen.getByRole("button", { name: "Copy table" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy table" }));
     expect(await screen.findByText("Table copied")).toBeTruthy();
     expect(writeText).toHaveBeenCalledWith("Company\tAnswer\tSource\tPage\tCheck\nRWE\tRWE stops in 2030.\trwe.pdf\t25\t\nENGIE\tENGIE stops in 2030.\trwe.pdf\t25\tCheck against the report");
     fireEvent.click(screen.getByRole("button", { name: "Export" }));
-    fireEvent.click(screen.getByRole("button", { name: "Excel" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Excel" }));
     expect(await screen.findByText("Excel file saved")).toBeTruthy();
     expect(sent(calls, "POST /api/agent/turns/export/xlsx")).toEqual([{ question: "Coal exit?", route: "read", result: [{ company: "RWE", answer: "RWE stops in 2030.", source: "rwe.pdf", page: 25, check: "" }, { company: "ENGIE", answer: "ENGIE stops in 2030.", source: "rwe.pdf", page: 25, check: "Check against the report" }] }]);
   });
@@ -310,10 +337,10 @@ describe("what can be done with an answer", () => {
     const button = await screen.findByRole("button", { name: "Export" });
     fireEvent.click(button);
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("button", { name: "Excel" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Excel" })).toBeNull();
     fireEvent.click(button);
     fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole("button", { name: "Excel" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Excel" })).toBeNull();
   });
 
   it("drafts a field from the question and opens the study, or says why not", async () => {

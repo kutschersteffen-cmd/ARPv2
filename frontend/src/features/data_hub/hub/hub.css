@@ -54,7 +54,7 @@ td .dh-axis::before { content: ""; position: absolute; inset: 50% 0 auto; border
 .dh-panel :is(p, h3) { margin: 0; }
 .dh-panel h3 { color: var(--arp-ink); font: 500 14px/1.4 var(--font-sans); }
 .dh-panel section { display: grid; gap: 4px; }
-@media (pointer: fine) { .dh-panel .wg-actions > * { display: inline-flex; align-items: center; box-sizing: border-box; height: 32px; min-height: 0; padding: 0 12px; font-size: 13px; } }
+@media (pointer: fine) { .dh-panel .wg-actions > * { display: inline-flex; align-items: center; box-sizing: border-box; height: 32px; min-height: 0; padding: 0 10px; font-size: var(--text-control); } }
 /* scroll.css gives a list its window under `#main` only; the panel stands beside it. */
 #root .dh-panel .scroll-box { max-height: var(--scroll-h); overflow: auto; }
 .dh-facts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -69,7 +69,6 @@ td .dh-axis::before { content: ""; position: absolute; inset: 50% 0 auto; border
 .dh-valid legend { padding: 0; color: var(--arp-ink2); font-size: 13px; }
 
 /* loading a file */
-.dh-back { display: flex; justify-content: space-between; gap: 16px; }
 .dh-file .pf-filters { align-items: end; }
 .dh-file input[type="file"] { width: 100%; max-width: 320px; }
 .dh-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: 14px; }
@@ -93,3 +92,13 @@ td .dh-axis::before { content: ""; position: absolute; inset: 50% 0 auto; border
   .dh-table td:last-child:has(.button-link, button) { text-align: left; }
   .dh-feeds .wg-actions { justify-content: flex-start; }
 }
+
+/* the way through a load: file, check, release */
+.dh-load-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0 0 16px; padding: 0; list-style: none; }
+.dh-load-steps li { padding-bottom: 8px; border-bottom: 4px solid var(--arp-line); border-radius: 2px; color: var(--arp-ink2); font-size: 13px; }
+.dh-load-steps li[data-done="true"] { border-bottom-color: var(--run); }
+.dh-load-steps li[aria-current="step"] { color: var(--arp-ink); font-weight: 500; }
+.dh-drop { position: relative; display: grid; justify-items: center; gap: 8px; margin: 16px 0; padding: 32px 16px; border: 1px dashed var(--arp-line); border-radius: 12px; text-align: center; }
+.dh-drop[data-over] { border-color: var(--arp-ink2); background: color-mix(in srgb, var(--arp-ink) 4%, transparent); }
+.dh-drop p { margin: 0; color: var(--arp-ink2); }
+.dh-drop-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }

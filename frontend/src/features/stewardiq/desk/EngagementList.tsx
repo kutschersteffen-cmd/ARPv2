@@ -1,3 +1,4 @@
+import { EmptyCard } from "../../../components/EmptyCard";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { isLate } from "../../data_hub/companies/stewardshipPage";
@@ -65,10 +66,11 @@ export function EngagementList({ state, rows }: { state: State; rows: Row[] }) {
         <DeskSearch />
         <Switch label="Lead" options={{ all: "All", mine: "Mine" }} value={leads} onChange={setLeads} />
         {state === "open" && <Switch label="Show" options={{ all: "All", escalated: `Escalated, ${led.filter(escalated).length}`, votes: `Vote to check, ${led.filter(votes).length}` }} value={show} onChange={setShow} />}
-        <span className="pf-end wg-actions">{me?.role !== "viewer" && <a className="wg-button" href={newEngagementPath()}>New engagement</a>}</span>
+        <span className="pf-end wg-actions"><a className="wg-button" href="#/engagements/universes">Thematic universes</a>{me?.role !== "viewer" && <a className="wg-button" href={newEngagementPath()}>New engagement</a>}</span>
       </div>
       {search}
-      {picked.length === 0 ? <p className="muted">{show !== "all" ? "None." : leads === "mine" ? "None that you lead." : "None yet."}</p> : (
+      {picked.length === 0 && state === "closed" && show === "all" && leads === "all" ? <EmptyCard title="No closed engagement yet" text="An engagement moves here when all its goals are done." />
+        : picked.length === 0 ? <p className="muted">{show !== "all" ? "None." : leads === "mine" ? "None that you lead." : "None yet."}</p> : (
         <div className="scroll-box" tabIndex={0} role="region" aria-label="Engagements">
           <table className="co-table dk-table" data-list={state}>
             <thead><tr>{COLUMNS[state].map((name) => <th key={name} scope="col" className={state === "open" && (name === "Theme" || name === "Lead") ? "dk-wide" : undefined}>{name}</th>)}</tr></thead>

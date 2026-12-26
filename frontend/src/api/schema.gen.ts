@@ -2679,7 +2679,7 @@ export interface paths {
         };
         /**
          * Get Company List
-         * @description Companies by revenue (provider facts), largest first, with the figures the Company Ledger list shows.
+         * @description Companies by `sort`, else by revenue (provider facts), largest first, with the figures the Company Ledger list shows.
          */
         get: operations["get_company_list_api_company_list_get"];
         put?: never;
@@ -2861,7 +2861,9 @@ export interface paths {
          * Search Library
          * @description One search over the four kinds, newest first; every word must be found. Without `kind` each holds its first 10 rows,
          *     with it up to 100 from `offset`. `status` filters `values`, `results` and, with `Hidden`, `documents` when `kind`
-         *     names them. A list belongs to no company, so `company` leaves none.
+         *     names them. A list belongs to no company, so `company` leaves none. `run` (a run id) keeps what that run produced or
+         *     cites: the documents a value of it quotes, its values and itself as the only result, with no lists and no passages;
+         *     an unknown run is a 404.
          */
         get: operations["search_library_api_data_hub_library_get"];
         put?: never;
@@ -18668,6 +18670,13 @@ export interface components {
             company_ids: string[];
             /** Name */
             name: string;
+            /**
+             * Names
+             * @description The name of a company by the id sent. A company the portfolio data does not know is kept with its own id and this name; without a name it is skipped.
+             */
+            names?: {
+                [key: string]: string;
+            };
         };
         /** DeskAmbiguousName */
         DeskAmbiguousName: {
@@ -27584,6 +27593,11 @@ export interface components {
         };
         /** LibraryValuePage */
         LibraryValuePage: {
+            /**
+             * Basis
+             * @default
+             */
+            basis: string;
             /** Company */
             company: string;
             /**
@@ -27730,6 +27744,11 @@ export interface components {
         };
         /** LibraryValue */
         LibraryValue: {
+            /**
+             * Basis
+             * @default
+             */
+            basis: string;
             /** Company */
             company: string;
             /**
@@ -48988,6 +49007,8 @@ export interface operations {
                 portfolio?: string | null;
                 limit?: number;
                 offset?: number;
+                sort?: ("name" | "sector" | "country") | null;
+                desc?: boolean;
             };
             header?: never;
             path?: never;
@@ -49268,6 +49289,7 @@ export interface operations {
                 q?: string;
                 kind?: ("documents" | "values" | "results" | "lists") | null;
                 company?: string | null;
+                run?: string | null;
                 status?: string | null;
                 offset?: number;
                 limit?: number | null;

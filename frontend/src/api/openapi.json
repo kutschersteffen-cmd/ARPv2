@@ -6276,6 +6276,14 @@
       "minLength": 1,
       "title": "Name",
       "type": "string"
+     },
+     "names": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "The name of a company by the id sent. A company the portfolio data does not know is kept with its own id and this name; without a name it is skipped.",
+      "title": "Names",
+      "type": "object"
      }
     },
     "required": [
@@ -34283,6 +34291,11 @@
    },
    "LibraryValuePage": {
     "properties": {
+     "basis": {
+      "default": "",
+      "title": "Basis",
+      "type": "string"
+     },
      "company": {
       "title": "Company",
       "type": "string"
@@ -34742,6 +34755,11 @@
    },
    "LibraryValue": {
     "properties": {
+     "basis": {
+      "default": "",
+      "title": "Basis",
+      "type": "string"
+     },
      "company": {
       "title": "Company",
       "type": "string"
@@ -87775,7 +87793,7 @@
   },
   "/api/company-list": {
    "get": {
-    "description": "Companies by revenue (provider facts), largest first, with the figures the Company Ledger list shows.",
+    "description": "Companies by `sort`, else by revenue (provider facts), largest first, with the figures the Company Ledger list shows.",
     "operationId": "get_company_list_api_company_list_get",
     "parameters": [
      {
@@ -87859,6 +87877,37 @@
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "sort",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "name",
+          "sector",
+          "country"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Sort"
+      }
+     },
+     {
+      "in": "query",
+      "name": "desc",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Desc",
+       "type": "boolean"
       }
      }
     ],
@@ -88315,7 +88364,7 @@
   },
   "/api/data-hub/library": {
    "get": {
-    "description": "One search over the four kinds, newest first; every word must be found. Without `kind` each holds its first 10 rows,\nwith it up to 100 from `offset`. `status` filters `values`, `results` and, with `Hidden`, `documents` when `kind`\nnames them. A list belongs to no company, so `company` leaves none.",
+    "description": "One search over the four kinds, newest first; every word must be found. Without `kind` each holds its first 10 rows,\nwith it up to 100 from `offset`. `status` filters `values`, `results` and, with `Hidden`, `documents` when `kind`\nnames them. A list belongs to no company, so `company` leaves none. `run` (a run id) keeps what that run produced or\ncites: the documents a value of it quotes, its values and itself as the only result, with no lists and no passages;\nan unknown run is a 404.",
     "operationId": "search_library_api_data_hub_library_get",
     "parameters": [
      {
@@ -88365,6 +88414,22 @@
         }
        ],
        "title": "Company"
+      }
+     },
+     {
+      "in": "query",
+      "name": "run",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Run"
       }
      },
      {

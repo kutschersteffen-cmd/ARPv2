@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate } from "react-router-dom";
 import { Icon } from "../../../../components/Icon";
 import { LoadError } from "../../../../components/LoadError";
-import { Modal } from "../../../../components/Modal";
+import { Modal } from "../../../../components/ui/Modal";
 import { PanelShowContext, useContextSelection, type PanelSelection } from "../../../../lib/contextPanel";
 import { useMe } from "../../../../lib/reviewer";
 import { Analysis } from "../Analysis";
@@ -29,8 +29,10 @@ export function Research({ meetingId, itemId }: { meetingId: string | null; item
 }
 
 /** The pressed button (Confirm, Undo) goes away with its press: keyboard focus stays in the same item, on its first button. */
-const keepFocus = (itemId: string) => requestAnimationFrame(() => {
-  if (document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-item="${CSS.escape(itemId)}"] .dk-do button`)?.focus();
+export const keepFocus = (itemId: string, tries = 60): number => requestAnimationFrame(() => {
+  const item = `[data-item="${CSS.escape(itemId)}"]`;
+  if (document.activeElement === document.body) document.querySelector<HTMLElement>(`${item} .dk-do button`)?.focus();
+  else if (tries > 0 && document.activeElement?.closest(item)) keepFocus(itemId, tries - 1); // the pressed button is not gone yet
 });
 
 function Newest() {

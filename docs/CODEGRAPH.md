@@ -22,8 +22,8 @@ flowchart LR
 
 | Part | Where | Size |
 | --- | --- | --- |
-| Backend | `backend/arp` | 194,859 lines, 1,244 modules, 83 packages |
-| Browser app | `frontend/src` | 77,102 lines, 836 files |
+| Backend | `backend/arp` | 194,912 lines, 1,244 modules, 83 packages |
+| Browser app | `frontend/src` | 77,162 lines, 843 files |
 | API | `backend/arp/api/routers` | 986 routes in 113 modules |
 | Background jobs | `backend/arp/runtime/job_kinds.py` | 32 kinds of job |
 | Database | `backend/arp/db`, `backend/migrations` | 147 tables |
@@ -34,10 +34,10 @@ An import may only point downwards. The architecture guard `arch_guard.py --stri
 
 ```mermaid
 flowchart TB
-  entry["Entrances<br/>33,029 lines"]
+  entry["Entrances<br/>33,058 lines"]
   runtime["Runtime (wire())<br/>1,185 lines"]
-  domains["Domains<br/>100,431 lines"]
-  shared["Shared packages<br/>54,323 lines"]
+  domains["Domains<br/>100,443 lines"]
+  shared["Shared packages<br/>54,335 lines"]
   platform["Platform<br/>3,703 lines"]
   core["Core<br/>2,183 lines"]
   entry --> runtime --> domains --> shared --> platform --> core
@@ -45,10 +45,10 @@ flowchart TB
 
 | Layer | Packages | Lines | May import |
 | --- | --- | --- | --- |
-| Entrances | `__main__`, `api`, `cli`, `worker` | 33,029 | everything (the worker not the API) |
+| Entrances | `__main__`, `api`, `cli`, `worker` | 33,058 | everything (the worker not the API) |
 | Runtime (`wire()`) | `runtime` | 1,185 | everything except the entrances |
-| Domains | `agents`, `argus`, `argus_bench`, `catalog`, `checks`, `company_graph`, `domains.argus`, `domains.data_hub`, `domains.rd_lab`, `domains.stewardiq`, `domains.transition`, `emerging_themes` and 30 more | 100,431 | own code, shared, platform, core; another domain only through its `public.py` |
-| Shared packages | `agent`, `agent_board`, `ask`, `compliance`, `compute`, `compute_client`, `config`, `db`, `discovery`, `domains`, `grounding`, `ingestion` and 13 more | 54,323 | shared, platform, core |
+| Domains | `agents`, `argus`, `argus_bench`, `catalog`, `checks`, `company_graph`, `domains.argus`, `domains.data_hub`, `domains.rd_lab`, `domains.stewardiq`, `domains.transition`, `emerging_themes` and 30 more | 100,443 | own code, shared, platform, core; another domain only through its `public.py` |
+| Shared packages | `agent`, `agent_board`, `ask`, `compliance`, `compute`, `compute_client`, `config`, `db`, `discovery`, `domains`, `grounding`, `ingestion` and 13 more | 54,335 | shared, platform, core |
 | Platform | `platform`, `platform.agent`, `platform.cost_tracker`, `platform.hooks`, `platform.interval_scheduler`, `platform.llm`, `platform.semantic`, `platform.storage`, `platform.telemetry`, `platform.trace` | 3,703 | platform, core |
 | Core | `core` | 2,183 | only core |
 
@@ -58,11 +58,11 @@ Each domain has a new home in `arp/domains/<name>/` and older packages next to i
 
 ```mermaid
 flowchart LR
-  argus["Argus View<br/>24,137 lines"]
+  argus["Argus View<br/>24,138 lines"]
   rd_lab["Theme Lab<br/>23,523 lines"]
   stewardiq["StewardIQ<br/>31,745 lines"]
   transition["Design Studio<br/>7,142 lines"]
-  data_hub["Data Hub<br/>13,884 lines"]
+  data_hub["Data Hub<br/>13,895 lines"]
   argus -->|4| data_hub
   argus -->|3| rd_lab
   argus -->|1| stewardiq
@@ -85,7 +85,7 @@ The number on an arrow is how many modules of the first domain import something 
 | `rd_lab` | Theme Lab | `arp/domains/rd_lab` (7,520 lines) | `agents`, `company_graph`, `emerging_themes`, `research`, `research_desk`, `risk_view`, `text_clustering`, `themes`, `universe_narrow` | argus 7, data_hub 1 | argus 3 |
 | `stewardiq` | StewardIQ | `arp/domains/stewardiq` (22,379 lines) | `refine`, `rfp`, `stewardship` | data_hub 12, argus 2 | data_hub 3, argus 1 |
 | `transition` | Design Studio | `arp/domains/transition` (3,154 lines) | `transition_alignment`, `transition_barrier`, `transition_data`, `transition_plan` | argus 9, data_hub 1 | argus 5 |
-| `data_hub` | Data Hub | `arp/domains/data_hub` (7,512 lines) | `catalog`, `holdings`, `portfolio`, `provider_benchmark`, `publish`, `showcase`, `smart_search` | stewardiq 3, argus 1 | stewardiq 12, argus 4, transition 1, rd_lab 1 |
+| `data_hub` | Data Hub | `arp/domains/data_hub` (7,523 lines) | `catalog`, `holdings`, `portfolio`, `provider_benchmark`, `publish`, `showcase`, `smart_search` | stewardiq 3, argus 1 | stewardiq 12, argus 4, transition 1, rd_lab 1 |
 
 ## 4. Packages
 
@@ -101,7 +101,7 @@ The number on an arrow is how many modules of the first domain import something 
 | `arp.orchestration` | Plans (steps as JSON), resuming runs, publishing schedule | 2,010 | `db`, `core`, `config`, `job_runtime` (of 21) | `api`, `cli`, `runtime`, `agent` (of 5) |
 | `arp.checks` | Code checks on extracted values: range, sums, wording, climate arithmetic | 1,998 | `schemas`, `core`, `db`, `job_runtime` (of 6) | `extraction`, `review`, `api`, `transition_barrier` (of 8) |
 | `arp.golden_set` | Fixed test cases with a real model | 1,500 | `schemas`, `platform.llm`, `extraction`, `config` (of 19) | `cli`, `argus_bench` |
-| `arp.review` | Review decisions, their context and reviewer quality | 1,444 | `core`, `db`, `schemas`, `config` (of 17) | `api`, `cli`, `domains.argus`, `argus` (of 8) |
+| `arp.review` | Review decisions, their context and reviewer quality | 1,445 | `core`, `db`, `schemas`, `config` (of 17) | `api`, `cli`, `domains.argus`, `argus` (of 8) |
 | `arp.presets` | Built-in extraction schemas | 1,298 | `schemas`, `db`, `ingestion`, `transition_plan` | `domains.argus`, `transition_alignment`, `api`, `cli` (of 10) |
 | `arp.xbrl_pipeline` | Tagged financial facts from XBRL filings | 882 | `storage`, `ingestion`, `schemas`, `config` (of 9) | `orchestration`, `cli` |
 | `arp.run_review` | Suggestions after a finished run | 681 | `db`, `schemas`, `argus`, `config` (of 10) | `api`, `runtime` |
@@ -149,7 +149,7 @@ The number on an arrow is how many modules of the first domain import something 
 
 | Package | What it does | Lines | Uses most | Used most by |
 | --- | --- | --- | --- | --- |
-| `arp.domains.data_hub` | Data states and releases, document library, company and security master, portfolio facts | 7,512 | `db`, `core`, `schemas`, `storage` (of 17) | `api`, `domains.stewardiq`, `cli`, `runtime` (of 6) |
+| `arp.domains.data_hub` | Data states and releases, document library, company and security master, portfolio facts | 7,523 | `db`, `core`, `schemas`, `storage` (of 17) | `api`, `domains.stewardiq`, `cli`, `runtime` (of 6) |
 | `arp.portfolio` | Portfolios, climate figures, news and provider feeds, monitoring | 3,129 | `schemas`, `storage`, `db`, `config` (of 12) | `domains.data_hub`, `api`, `cli`, `showcase` (of 8) |
 | `arp.publish` | Published facts, releases and events | 1,015 | `schemas`, `core`, `db`, `job_runtime` (of 6) | `api`, `cli`, `orchestration`, `domains.data_hub` (of 5) |
 | `arp.provider_benchmark` | Compares a data provider's values with extracted ones | 762 | `db`, `core`, `schemas` | `api` |
@@ -162,7 +162,7 @@ The number on an arrow is how many modules of the first domain import something 
 
 | Package | What it does | Lines | Uses most | Used most by |
 | --- | --- | --- | --- | --- |
-| `arp.db` | ORM tables, sessions, migrations, company master, run store | 11,081 | `core`, `schemas`, `config`, `normalise` (of 7) | `api`, `domains.stewardiq`, `domains.data_hub`, `domains.rd_lab` (of 51) |
+| `arp.db` | ORM tables, sessions, migrations, company master, run store | 11,093 | `core`, `schemas`, `config`, `normalise` (of 7) | `api`, `domains.stewardiq`, `domains.data_hub`, `domains.rd_lab` (of 51) |
 | `arp.reporting` | Presentations and reports: storyline, charts, Word, PowerPoint and PDF writers | 9,118 | `schemas`, `storage`, `platform.llm`, `core` (of 7) | `api`, `domains.stewardiq`, `refine`, `agent_board` (of 9) |
 | `arp.schemas` | Shared Pydantic models | 7,860 | `core` | `api`, `research`, `domains.stewardiq`, `extraction` (of 56) |
 | `arp.ingestion` | Fetches and parses documents (SEC filings, ESEF, PDF, local files) | 4,434 | `schemas`, `core`, `storage`, `config` (of 12) | `research`, `api`, `extraction`, `domains.stewardiq` (of 27) |
@@ -219,7 +219,7 @@ The number on an arrow is how many modules of the first domain import something 
 
 | Package | What it does | Lines | Uses most | Used most by |
 | --- | --- | --- | --- | --- |
-| `arp.api` | The HTTP layer: FastAPI app, routers, sign-in and roles, the Inbox | 25,688 | `config`, `db`, `schemas`, `storage` (of 57) | `cli` |
+| `arp.api` | The HTTP layer: FastAPI app, routers, sign-in and roles, the Inbox | 25,717 | `config`, `db`, `schemas`, `storage` (of 57) | `cli` |
 | `arp.cli` | The `arp` command line | 6,854 | `config`, `db`, `llm`, `schemas` (of 51) | `__main__` |
 | `arp.worker` | The background process: jobs, schedulers, leader lock | 482 | `config`, `db`, `argus`, `domains.stewardiq` (of 11) | `cli` |
 | `arp.__main__` | Lets you start the command line with `python -m arp` | 5 | `cli` |  |
@@ -779,10 +779,8 @@ Packages on the way, nearest first:
 | --- | --- | --- | --- | --- |
 | `#/home` | Start | HomePage | `pages/Home.tsx` | `/api/portfolio`, `/api/inbox`, `/api/review`, `/api/runs`, `/api/climate`, `/api/holdings` and 1 more |
 | `#/inbox` | Inbox | Inbox | `pages/Inbox.tsx` | `/api/inbox` |
-| `#/backgroundAgents` | Background Agents | BackgroundAgents | `pages/BackgroundAgents.tsx` | `/api/runs`, `/api/taxonomy-researcher`, `/api/calibration`, `/api/taxonomies` |
 | `#/argus/new` | Argus View | ArgusNew | `pages/ArgusStart.tsx` | `/api/transition-projects`, `/api/argus`, `/api/documents`, `/api/extraction` |
 | `#/argus/glasbox` | Argus View | ArgusGlasbox | `pages/ArgusGlasbox.tsx` | `/api/runs`, `/api/review`, `/api/argus` |
-| `#/argus/docs` | Argus View | ParsedDocuments | `pages/DataLibrary.tsx` | `/api/documents`, `/api/extraction`, `/api/review`, `/api/runs` |
 | `#/argus/desk` | Argus View | ResearchDesk | `pages/desk/ResearchDesk.tsx` | `/api/desk`, `/api/argus`, `/api/documents`, `/api/extraction`, `/api/agent` |
 | `#/argus/projects` | Argus View | ArgusProject | `pages/ArgusProject.tsx` | `/api/argus`, `/api/stewardship`, `/api/review`, `/api/extraction`, `/api/runs`, `/api/inbox` and 5 more |
 | `#/argus/run` | Argus View | ArgusRunPage | `pages/ArgusRunPage.tsx` | `/api/runs`, `/api/review`, `/api/extraction`, `/api/documents`, `/api/argus` |
@@ -792,14 +790,14 @@ Packages on the way, nearest first:
 | `#/argus/review` | Argus View | ArgusReview | `pages/ArgusReview.tsx` | `/api/argus`, `/api/review`, `/api/agent`, `/api/documents`, `/api/runs`, `/api/transition-plan` and 2 more |
 | `#/argus` | Argus View | ArgusFlow | `pages/ArgusFlow.tsx` | `/api/argus`, `/api/extraction`, `/api/review`, `/api/documents`, `/api/outputs`, `/api/me` and 2 more |
 | `#/argus` | Argus View | ArgusView | `pages/ArgusView.tsx` | `/api/argus`, `/api/runs`, `/api/inbox`, `/api/review` |
-| `#/rdLab` | Theme Lab | ThemeLab | `pages/theme-builder/ThemeLab.tsx` | `/api/theme-builder`, `/api/theme-graph`, `/api/runs`, `/api/rd-lab`, `/api/boms`, `/api/emerging-themes` and 2 more |
-| `#/transitionIntel` | Design Studio | WorkbenchOverview | `pages/WorkbenchOverview.tsx` | `/api/review`, `/api/runs`, `/api/extraction`, `/api/taxonomies`, `/api/argus` |
+| `#/rdLab` | Theme Lab | ThemeLab | `pages/theme-builder/ThemeLab.tsx` | `/api/theme-builder`, `/api/theme-graph`, `/api/runs`, `/api/design-studio`, `/api/rd-lab`, `/api/stewardship` and 4 more |
 | `#/dataHub` | Data Hub | DataHubOverview | `features/data_hub/hub/OverviewPage.tsx` | `/api/data-hub`, `/api/portfolio`, `/api/climate`, `/api/holdings`, `/api/feeds` |
 | `#/stewardiq` | StewardIQ | EngagementCompanies | `features/stewardiq/desk/CompaniesPage.tsx` | `/api/engagement`, `/api/portfolio`, `/api/stewardship`, `/api/transition-projects`, `/api/companies`, `/api/documents` and 6 more |
 | `#/stewardiq` | StewardIQ | EngagementVoice | `features/stewardiq/voice/VoicePage.tsx` | `/api/engagement` |
 | `#/stewardiq` | StewardIQ | DeskStandards | `features/stewardiq/desk/StandardsPage.tsx` | `/api/engagement`, `/api/stewardship` |
 | `#/stewardiq` | StewardIQ | DeskSettings | `features/stewardiq/desk/SettingsPage.tsx` | `/api/engagement`, `/api/stewardship` |
 | `#/stewardiq` | StewardIQ | DeskReports | `features/stewardiq/desk/reports/ReportsPage.tsx` | `/api/engagement`, `/api/portfolio`, `/api/stewardship`, `/api/climate`, `/api/holdings` |
+| `#/stewardiq` | StewardIQ | DeskLedger | `features/stewardiq/desk/reports/LedgerPage.tsx` | `/api/stewardship` |
 | `#/stewardiq` | StewardIQ | EngagementCaseStudies | `features/stewardiq/case_studies/CaseStudiesPage.tsx` | `/api/stewardship`, `/api/engagement` |
 | `#/stewardiq` | StewardIQ | EngagementFigures | `features/stewardiq/desk/figures/FiguresPage.tsx` | `/api/engagement`, `/api/stewardship` |
 | `#/stewardiq` | StewardIQ | DeskLogContact | `features/stewardiq/desk/LogContactPage.tsx` | `/api/engagement`, `/api/portfolio`, `/api/stewardship`, `/api/transition-projects`, `/api/companies`, `/api/documents` and 6 more |
@@ -810,21 +808,20 @@ Packages on the way, nearest first:
 | `#/release` | Release | ReleasePage | `features/data_hub/release/ReleasePage.tsx` | `/api/portfolio`, `/api/data-hub`, `/api/climate`, `/api/holdings` |
 | `#/emergingThemes` | Theme Radar | EmergingThemesDetector | `pages/EmergingThemesDetector.tsx` | `/api/emerging-themes`, `/api/runs`, `/api/outputs`, `/api/universe` |
 | `#/transition` | Plan Assessments | TransitionWorkbench | `pages/transition/TransitionWorkbench.tsx` | `/api/argus`, `/api/extraction`, `/api/benchmarks`, `/api/transition-projects`, `/api/design-studio`, `/api/taxonomies` and 1 more |
-| `#/transitionBarrier` | Transition Barriers | TransitionBarrierAssessment | `pages/TransitionBarrierAssessment.tsx` | `/api/transition-barrier`, `/api/runs` |
+| `#/transitionBarrier` | Transition Barriers | TransitionBarrierAssessment | `pages/TransitionBarrierAssessment.tsx` | `/api/transition-barrier`, `/api/transition-projects`, `/api/runs`, `/api/documents` |
 | `#/portfolios` | Portfolios | PortfolioListPage | `features/data_hub/portfolios/PortfolioListPage.tsx` | `/api/portfolio`, `/api/data-hub`, `/api/climate`, `/api/holdings` |
 | `#/portfolios/alerts` | Portfolios | AlertsPage | `features/data_hub/portfolios/AlertsPage.tsx` | `/api/portfolio`, `/api/data-hub`, `/api/climate`, `/api/holdings` |
 | `#/portfolios` | Portfolios | AnalyticsPage | `features/data_hub/portfolios/AnalyticsPage.tsx` | `/api/portfolio`, `/api/data-hub`, `/api/design-studio`, `/api/climate`, `/api/holdings`, `/api/stewardship` |
-| `#/agent` | Agent ARP | Agent | `pages/Agent.tsx` | `/api/stewardship`, `/api/engagement`, `/api/argus`, `/api/reports`, `/api/portfolio`, `/api/rfp` and 15 more |
-| `#/stewardship` | Steward Workflow | StewardWorkflow | `pages/StewardWorkflow.tsx` | `/api/stewardship`, `/api/engagement` |
+| `#/agent` | Agent ARP | Agent | `pages/Agent.tsx` | `/api/stewardship`, `/api/engagement`, `/api/argus`, `/api/reports`, `/api/portfolio`, `/api/rfp` and 16 more |
+| `#/stewardship` | Steward Workflow | StewardReviewQueue | `features/stewardiq/review/StewardReviewQueue.tsx` | `/api/stewardship`, `/api/engagement` |
 | `#/engagements` | Engagements | Engagements | `features/stewardiq/engagements/Engagements.tsx` | `/api/engagement`, `/api/stewardship`, `/api/portfolio`, `/api/transition-projects`, `/api/companies`, `/api/documents` and 6 more |
 | `#/drivers` | Drivers | DriverPage | `pages/DriverPage.tsx` | `/api/drivers`, `/api/taxonomies`, `/api/theme-graph` |
 | `#/drivers` | Drivers | Drivers | `pages/Drivers.tsx` | `/api/drivers` |
-| `#/library` | Data Library | DataLibrary | `features/data_hub/library/Library.tsx` | `/api/data-hub`, `/api/engagement`, `/api/stewardship`, `/api/companies`, `/api/portfolio`, `/api/rfp` and 2 more |
+| `#/library` | Data Library | DataLibrary | `features/data_hub/library/Library.tsx` | `/api/data-hub`, `/api/engagement`, `/api/companies`, `/api/stewardship`, `/api/documents`, `/api/portfolio` and 3 more |
 | `#/companies` | Company | CompaniesPage | `features/data_hub/companies/CompaniesPage.tsx` | `/api/engagement`, `/api/stewardship`, `/api/companies`, `/api/portfolio`, `/api/rfp`, `/api/company-list` and 1 more |
 | `#/companies` | Company | Company | `pages/Company.tsx` | `/api/companies`, `/api/facts`, `/api/documents`, `/api/observations`, `/api/transition-barrier` |
 | `#/companies` | Company | ContactPage | `features/data_hub/companies/ContactPage.tsx` | `/api/portfolio`, `/api/transition-projects`, `/api/engagement`, `/api/stewardship`, `/api/companies`, `/api/documents` and 6 more |
 | `#/companies` | Company | CompanyPage | `features/data_hub/companies/CompanyPage.tsx` | `/api/stewardship`, `/api/engagement`, `/api/portfolio`, `/api/data-hub`, `/api/transition-projects`, `/api/documents` and 11 more |
-| `#/issuer360` | Issuer 360 | Issuer360 | `features/stewardiq/Issuer360.tsx` | `/api/stewardship`, `/api/waiting`, `/api/companies` |
 | `#/proxybeacon` | Proxy Desk | ProxyBeacon | `features/stewardiq/proxybeacon/ProxyBeacon.tsx` | `/api/stewardship`, `/api/companies` |
 | `#/whatif` | What-If Simulator | WhatIf | `features/stewardiq/proxybeacon/WhatIf.tsx` | `/api/stewardship` |
 
@@ -1192,7 +1189,7 @@ A change here reaches many places. Run the whole backend suite, not single files
 
 | Module | Imported by | Packages that import it |
 | --- | --- | --- |
-| `arp.schemas.common` | 319 | 49 |
+| `arp.schemas.common` | 320 | 49 |
 | `arp.config` | 307 | 40 |
 | `arp.db.session` | 253 | 31 |
 | `arp.db.models` | 134 | 24 |
